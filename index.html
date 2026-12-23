@@ -400,7 +400,7 @@ const base={
  totalBallsFaced:0,totalBallsBowled:0,totalRunsConceded:0,dismissals:0,
  village:"",state:"",age:null,academy:"",familyBackground:"",blindCategory:"B2",role:"Batsman",
  inventory:{},history:[],achievements:[],
- teamId:"",teamName:"",teamProgressById:{},followedTeams:[],coach:null,matchCheckpoint:null,squad:[],leagueSeason:null,leagueDraft:null,packTeams:[],packTournaments:[],individualRecords:{},offlineTournament:null,auction:{budget:5000000,players:[]},
+ teamId:"",teamName:"",teamProgressById:{},followedTeams:[],coach:null,matchCheckpoint:null,squad:[],leagueSeason:null,leagueDraft:null,tournamentDraft:null,packTeams:[],packTournaments:[],individualRecords:{},offlineTournament:null,auction:{budget:5000000,players:[]},
  settings:{...DEFAULT_SETTINGS},savedPlayers:[],sharePublicProfile:false,shareLeaderboard:false,shareWealth:false,lifeAssets:[],lifeLedger:[],lastLifeMonth:"",loginReward:{day:"",streak:0},dailyChallengeDay:"",dailyChallengesWon:0,friendScores:{}
 };
 
@@ -1460,7 +1460,7 @@ function commitTeamRecords(){
 
 function startMatch(){
  if(!canChangeProfile()){announce("Wait for your approved profile or recovery to finish.",true);return}
- if(isTeamMode()&&(!player.teamProgressById?.[player.teamId]||player.teamProgressById[player.teamId].ownerUid!==player.uid)){msg="Enable your verified team dashboard before starting a new team match. Press Enable dashboard for your team below.";dashboardStatus=msg;page="dashboard";announce(msg,true);render();return}
+ if(isTeamMode()&&!tournamentLeagueMatch()&&(!player.teamProgressById?.[player.teamId]||player.teamProgressById[player.teamId].ownerUid!==player.uid)){msg="Enable your verified team dashboard before starting a new team match. Press Enable dashboard for your team below.";dashboardStatus=msg;page="dashboard";announce(msg,true);render();return}
  if(resumableMatch()&&!confirm("Starting a new match will replace your saved match. Continue?"))return;
  let m=matchSetupState;
  if(m.innings==="test"&&isTournamentMode(m.mode)){msg="Test matches are separate from three-round tournaments. Choose a normal match.";announce(msg,true);render();return}
@@ -2701,16 +2701,365 @@ function coachScreen(){
  +(c?'<button id="editCoach" type="button">Edit Coach Profile</button>':'')
  +'<button type="button" data-p="dashboard">Open Coach / Owner Dashboard</button></div>';
 }
+/* ==================================================================
+   43. TOURNAMENT: LEAGUE FIRST, THEN TEAM, THEN SQUAD, THEN START
+   Shyam's order (voice note, 23 Dec 2026): the tournament used to start
+   with the team. It now starts with the league. Choose the league, then
+   your team from that league's own list (a dropdown), then import the
+   squad from his sheet, then start. Every step is a heading plus real
+   controls, and focus moves to the heading of the step it lands on.
+   A league plays with every team it holds: no fixed team count.
+   ================================================================== */
+const TOUR_STEP_TITLES={1:"choose the league",2:"choose your team",3:"import your squad from your sheet",4:"start the tournament"};
+let tourPackText="";
+let xiReturnPage=null;
+
+function tourDraftGet(){
+ const d=player&&player.tournamentDraft;
+ const base={step:1,leagueKey:"",team:""};
+ if(!d||typeof d!=="object")return {...base};
+ const step=[1,2,3,4].includes(Number(d.step))?Number(d.step):1;
+ return {...base,...d,step};
+}
+function tourDraftSet(patch){
+ const next={...tourDraftGet(),...(patch||{})};
+ player.tournamentDraft=next;
+ saveLocal();
+ return next;
+}
+function tourYear(c){const m=/(\d{4})/.exec(String((c&&c.y)||""));return m?Number(m[1]):0}
+function tourLeagues(){
+ // One entry per real competition, using its newest edition that has a team list,
+ // plus every league that came from his own sheet.
+ const out=[],best=new Map();
+ leaguePlayable().forEach(({c,i})=>{
+  const cur=best.get(c.n);
+  if(!cur||tourYear(c)>tourYear(cur.c)||(tourYear(c)===tourYear(cur.c)&&i>cur.i))best.set(c.n,{c,i});
+ });
+ best.forEach(({c,i})=>out.push({key:"real:"+i,c,pack:false}));
+ leagueFromPack().forEach((c,i)=>out.push({key:"pack:"+i,c,pack:true}));
+ out.sort((a,b)=>tourYear(b.c)-tourYear(a.c)||String(a.c.n).localeCompare(String(b.c.n)));
+ return out;
+}
+function tourEmptyLeagues(){
+ // Competitions his sheet names but that still have no team list, so the page can say
+ // so and offer to import or create instead of showing an empty list.
+ const seen=new Set(tourLeagues().map(l=>String(l.c.n).toLowerCase()));
+ const rows=[];
+ const add=(name,edition)=>{
+  const k=String(name||"").toLowerCase();
+  if(!name||seen.has(k))return;
+  seen.add(k);rows.push({name,edition:edition||""});
+ };
+ (Array.isArray(player.packTournaments)?player.packTournaments:[]).forEach(t=>add(t&&t.tournament,t&&t.edition));
+ const counts=new Map();
+ leaguePackTeams().forEach(r=>{if(r&&r.team&&r.tournament)counts.set(r.tournament,(counts.get(r.tournament)||0)+1)});
+ counts.forEach((n,name)=>{if(n<2)add(name,"")});
+ return rows;
+}
+function tourLeagueEntry(key){
+ const m=/^(real|pack):(\d+)$/.exec(String(key||""));
+ if(!m)return null;
+ const i=Number(m[2]);
+ const c=m[1]==="real"?leagueCompByIndex(i):leagueFromPack()[i];
+ return c?{key,c,pack:m[1]==="pack"}:null;
+}
+function tourTeamsOf(c){
+ const names=[];
+ ((c&&c.t)||[]).forEach(t=>{
+  const n=String((t&&t[0])||"").trim();
+  if(n&&!names.includes(n))names.push(n);
+ });
+ return names;
+}
+function tourTeamInfo(c,name){return ((c&&c.t)||[]).find(t=>String(t[0])===String(name))||null}
+function tourTeamInfoText(c,name){
+ const t=tourTeamInfo(c,name);
+ if(!t)return "No details for this team in the league data.";
+ const bits=[];
+ if(t[1])bits.push("Captain "+t[1]);
+ if(t[2])bits.push("Wicketkeeper "+t[2]);
+ if(Number(t[3]))bits.push("Squad "+t[3]+" players");
+ return bits.length?bits.join(". ")+".":"No captain, wicketkeeper or squad size in the league data for this team.";
+}
+function tourSeasonSummary(c,team){
+ const others=tourTeamsOf(c).filter(n=>n!==team);
+ const teams=team?[team,...others]:others;
+ return {teams,count:teams.length,rounds:teams.length<2?0:(teams.length%2?teams.length:teams.length-1),mine:Math.max(0,teams.length-1)};
+}
+function tourXIInfo(){
+ const roster=Array.isArray(squadDraft)?squadDraft:[];
+ const ids=new Set(player.playingXI||[]);
+ const xi=roster.length===11?roster.slice():roster.filter((p,i)=>ids.has(squadId(p,i)));
+ const b1=xi.filter(p=>p.cat==="B1").length,b2=xi.filter(p=>p.cat==="B2").length,b3=xi.filter(p=>p.cat==="B3").length;
+ return {roster,xi,b1,b2,b3,ok:xi.length===11&&b1>=4&&b2>=3&&b3<=4};
+}
+function tourPlanReady(){
+ // The eleven has to satisfy the same composition and bowling-plan rules a league
+ // match checks, so check them here instead of letting the match refuse to start.
+ const overs=matchSetupState.overs,mode=matchSetupState.mode;
+ matchSetupState.overs=20;matchSetupState.mode="league";
+ let ok=false;
+ try{ok=teamCompositionOK()&&teamBowlPlanReady()}catch(x){ok=false}
+ matchSetupState.overs=overs;matchSetupState.mode=mode;
+ return ok;
+}
+function tourAutoXI(){
+ // Pick a legal eleven from the imported squad so the four steps really end at the
+ // first match. Bowlers are tried first, so a legal bowling plan is found early.
+ const roster=Array.isArray(squadDraft)?squadDraft:[];
+ if(roster.length<11)return null;
+ const want=11;
+ const order=[...roster.keys()].sort((a,b)=>{
+  const ra=["Bowler","All-rounder"].includes(roster[a].role)?0:1;
+  const rb=["Bowler","All-rounder"].includes(roster[b].role)?0:1;
+  return ra-rb||a-b;
+ });
+ const saveXI=player.playingXI;
+ const combo=[];
+ let found=null;
+ const walk=start=>{
+  if(found)return;
+  if(combo.length===want){
+   const ps=combo.map(i=>roster[i]);
+   const b1=ps.filter(p=>p.cat==="B1").length,b2=ps.filter(p=>p.cat==="B2").length,b3=ps.filter(p=>p.cat==="B3").length;
+   if(b1>=4&&b2>=3&&b3<=4){
+    player.playingXI=combo.map(i=>squadId(roster[i],i));
+    if(tourPlanReady())found=ps.slice();
+   }
+   return;
+  }
+  for(let k=start;k<=order.length-(want-combo.length);k++){
+   combo.push(order[k]);walk(k+1);combo.pop();
+   if(found)return;
+  }
+ };
+ walk(0);
+ if(!found)player.playingXI=saveXI;
+ return found;
+}
+function tourGoStep(step,patch){
+ tourDraftSet({...(patch||{}),step});
+ render();
+ const heading=document.getElementById("tourStepHeading");
+ if(heading){heading.setAttribute("tabindex","-1");heading.focus()}
+}
+function tourChooseLeague(key){
+ const entry=tourLeagueEntry(key);
+ if(!entry){announce("That league could not be opened. Choose another one.",true);return}
+ const teams=tourTeamsOf(entry.c);
+ tourDraftSet({leagueKey:entry.key,team:""});
+ tourGoStep(2);
+ if(teams.length<2){
+  announce("League chosen: "+leagueLabel(entry.c)+". This league has no teams yet, so there is no team to choose. Import its teams from your sheet, or create a team, then come back.",true);
+  return;
+ }
+ announce("League chosen: "+leagueLabel(entry.c)+". "+teams.length+" teams. Step 2 of 4: choose your team from the dropdown, then press Use this team.",true);
+}
+function tourChooseTeam(){
+ const d=tourDraftGet(),entry=tourLeagueEntry(d.leagueKey);
+ if(!entry){tourGoStep(1);announce("Choose the league first.",true);return}
+ const select=document.getElementById("tourTeamSelect");
+ const team=select?String(select.value||""):"";
+ if(!team||!tourTeamsOf(entry.c).includes(team)){
+  announce("Choose a team from the dropdown first.",true);
+  return;
+ }
+ tourGoStep(3,{team});
+ announce("Team chosen: "+team+" in "+leagueLabel(entry.c)+". Step 3 of 4: import your squad from your sheet. Paste the rows in the box, or open the sheet saved as text or CSV, then press Import this squad.",true);
+}
+function tourReadFile(input){
+ const file=input&&input.files&&input.files[0];
+ if(!file)return;
+ if(/\.xlsx?$/i.test(file.name||"")){
+  announce("Excel files cannot be opened directly here. In Excel choose Save as, then CSV or text, and open that file. Or copy the rows and paste them into the box.",true);
+  return;
+ }
+ const reader=new FileReader();
+ reader.onload=()=>{
+  tourPackText=String(reader.result||"");
+  const box=document.getElementById("tourPackText");
+  if(box)box.value=tourPackText;
+  const lines=tourPackText.split(/\r?\n/).filter(x=>x.trim()).length;
+  announce("Sheet opened. "+lines+" lines are in the box. Press Import this squad.",true);
+ };
+ reader.onerror=()=>announce("That file could not be read. Paste the rows into the box instead.",true);
+ try{reader.readAsText(file)}catch(x){announce("That file could not be read. Paste the rows into the box instead.",true)}
+}
+function tourImportFromBox(){
+ const box=document.getElementById("tourPackText");
+ tourImportSquad(box?box.value:tourPackText);
+}
+function tourSquadRowsFor(text,team){
+ // His sheet holds many teams. Keep the rows for the team he picked, plus the TEAM and
+ // TOURNAMENT rows that describe the leagues, and fall back to the whole sheet when the
+ // rows do not name a team (the short name, category, role shape).
+ const all=String(text||""),name=String(team||"").trim().toLowerCase();
+ if(!name)return all;
+ const lines=all.split(/\r?\n/);
+ const meta=line=>/^(team|tournament)$/i.test(String((packSplit(line)[0]||"")).trim());
+ const keep=lines.filter(line=>meta(line)||packSplit(line).some(c=>String(c||"").trim().toLowerCase()===name));
+ const playersIn=keep.filter(line=>{const cells=packSplit(line),k=String(cells[0]||"").trim().toUpperCase();return k==="PLAYER"||(k!=="TEAM"&&k!=="TOURNAMENT"&&cells.length>=2)}).length;
+ return playersIn>=11?keep.join("\n"):all;
+}
+function tourImportSquad(text){
+ tourPackText=String(text||"");
+ if(!canChangeProfile()){announce("Wait for your profile to finish loading, then import again.",true);return}
+ if(resumableMatch()){announce("Finish or quit the saved match before changing your squad.",true);return}
+ const pickedTeam=String(tourDraftGet().team||"");
+ const scoped=!!pickedTeam&&tourSquadRowsFor(tourPackText,pickedTeam)!==tourPackText;
+ const parsed=packParse(scoped?tourSquadRowsFor(tourPackText,pickedTeam):tourPackText);
+ if(parsed.teams.length){
+  const existing=Array.isArray(player.packTeams)?player.packTeams:[];
+  const seen=new Set(existing.map(r=>r.tournament+"|"+r.edition+"|"+r.team));
+  parsed.teams.forEach(t=>{const k=t.tournament+"|"+t.edition+"|"+t.team;if(!seen.has(k)){seen.add(k);existing.push(t)}});
+  player.packTeams=existing;
+ }
+ if(parsed.tournaments.length){
+  const notes=Array.isArray(player.packTournaments)?player.packTournaments:[];
+  parsed.tournaments.forEach(t=>{if(!notes.some(n=>n.tournament===t.tournament&&n.edition===t.edition))notes.push(t)});
+  player.packTournaments=notes;
+ }
+ const players=parsed.players.map(p=>({id:safeMatchId(),name:p.name,cat:p.cat,role:p.role}));
+ if(!players.length){
+  saveLocal();
+  announce("Nothing could be read from that sheet. Each player needs one line: PLAYER, then tournament, edition, team, name, B1 or B2 or B3, role. Teams and tournaments alone do not fill a squad.",true);
+  render();
+  return;
+ }
+ if(players.length<11){
+  saveLocal();
+  announce("The sheet gave "+players.length+" player"+(players.length===1?"":"s")+". A team needs at least 11, so the squad was not replaced. Check the rows in the box, then press Import this squad again.",true);
+  render();
+  return;
+ }
+ squadDraft=players.slice(0,15);
+ player.squad=squadDraft;
+ player.playingXI=[];
+ const xi=tourAutoXI();
+ saveLocal();pushCloud();
+ tourGoStep(4);
+ announce("Squad imported: "+squadDraft.length+" players"+(scoped?" from the rows for "+pickedTeam:"")+"."+(xi?" I picked a starting eleven: "+xi.map(p=>p.name).join(", ")+". You can change it below.":" I could not find a legal eleven from this squad, so choose it yourself below.")+" Step 4 of 4: start the tournament.",true);
+}
+function tourUseCurrentSquad(){
+ if((squadDraft||[]).length<11){
+  announce("Your squad has "+(squadDraft||[]).length+" players. A team needs at least 11.",true);
+  return;
+ }
+ const xi=tourAutoXI();
+ saveLocal();pushCloud();
+ tourGoStep(4);
+ announce("Using the squad already on this device: "+squadDraft.length+" players."+(xi?" I picked a starting eleven.":" Choose your playing eleven below.")+" Step 4 of 4: start the tournament.",true);
+}
+function tourStart(){
+ const d=tourDraftGet(),entry=tourLeagueEntry(d.leagueKey);
+ if(!entry){tourGoStep(1);announce("Choose the league first.",true);return}
+ const teams=tourTeamsOf(entry.c);
+ if(teams.length<2){tourGoStep(2);announce("This league has no teams yet. Import its teams from your sheet, or create a team, then come back.",true);return}
+ if(!d.team||!teams.includes(d.team)){tourGoStep(2);announce("Choose your team from the league list first.",true);return}
+ if(activeTournament()){announce("Finish or quit the older tournament you are in before starting another one.",true);return}
+ if(leagueActive()){announce("A league season is already running. Open it from Leagues and finish or close it before starting a new tournament.",true);return}
+ if(resumableMatch()){announce("Finish or quit the saved match first.",true);return}
+ if((squadDraft||[]).length<11){tourGoStep(3);announce("Your squad has "+(squadDraft||[]).length+" players. A team needs at least 11, so import your sheet first.",true);return}
+ if(!tourXIInfo().ok||!tourPlanReady()){
+  xiReturnPage="tournaments";
+  matchSetupState={...matchSetupState,mode:"league",format:"T20",innings:2,overs:20,wicketsLimit:10,toss:null};
+  page="selectXI";
+  announce("Your playing eleven is not ready yet. It needs 11 players: at least 4 B1, at least 3 B2 and at most 4 B3, with enough bowlers for 20 overs. Choose it here, then start the tournament.",true);
+  render();
+  return;
+ }
+ const info=tourSeasonSummary(entry.c,d.team);
+ const season=leagueCreateSeason(entry.c,d.team,info.teams);
+ season.fromTournament=true;
+ season.leagueTeam=d.team;
+ player.leagueSeason=season;
+ leagueSkipByeRounds(season);
+ player.leagueDraft=null;
+ player.tournamentDraft=null;
+ tourPackText="";
+ saveLocal();pushCloud();
+ leagueView="season";leagueMsg="";page="leagues";
+ const next=leagueNextMine(season);
+ announce("Tournament started. "+leagueLabel(entry.c)+". You are "+d.team+". "+info.count+" teams, "+(season.rounds.length)+" rounds, then "+(info.count>=4?"semi-finals and a final":"a final")+". "+(next?("Your first match is "+next.f.a+" versus "+next.f.b+"."):"Your first match is coming up.")+" The points table is on this screen and can be read aloud.",true);
+ render();
+}
+function tourStepLeague(){
+ const all=tourLeagues(),empties=tourEmptyLeagues();
+ const men=all.filter(l=>(l.c.g||"Men")==="Men"),women=all.filter(l=>l.c.g==="Women");
+ const card=l=>{
+  const teams=tourTeamsOf(l.c);
+  return '<div class="card"><b>'+e(leagueLabel(l.c))+'</b>'
+   +'<p class="muted">'+teams.length+' teams'+(l.c.h?' · '+e(l.c.h):'')+(l.pack?' · from your sheet':'')+'</p>'
+   +'<button type="button" data-tour-league="'+e(l.key)+'" aria-label="Choose the league '+e(leagueLabel(l.c))+', '+teams.length+' teams">Choose '+e(l.c.n)+'</button></div>';
+ };
+ const block=(title,list)=>'<h2>'+title+'</h2>'+(list.length?list.map(card).join(""):'<p class="muted">None in the data yet.</p>');
+ return '<p>Start with the league. The real blind cricket competitions are listed below with the edition being played and how many teams it holds. Then you pick your team from that league, import your squad from your sheet, and start.</p>'
+ +(all.length?'':'<p role="status">No league with a team list could be found yet. Import a league from your sheet below.</p>')
+ +block("Men's competitions",men)+block("Women's competitions",women)
+ +(empties.length?'<h2>Leagues with no teams yet</h2>'+empties.map(x=>'<div class="card"><b>'+e(x.name)+'</b><p role="status">This league has no teams yet, so there is nothing to choose from.</p><p class="muted">Import its team rows from your sheet, or create a team, then come back to Tournaments.</p><button type="button" data-p="squadPack">Import teams from my sheet</button> <button type="button" data-p="teamCreate">Create a team</button></div>').join(''):'');
+}
+function tourStepTeam(entry){
+ const teams=tourTeamsOf(entry.c);
+ if(teams.length<2){
+  return '<p>'+e(leagueLabel(entry.c))+' has no teams yet, so there is no team to choose.</p>'
+  +'<div class="card"><h2>This league has no teams yet</h2><p>Import the team rows from your sheet, or create a team yourself. Then come back to Tournaments and choose this league again.</p>'
+  +'<button type="button" data-p="squadPack">Import teams from my sheet</button> <button type="button" data-p="teamCreate">Create a team</button></div>'
+  +'<div class="row"><button type="button" class="secondary" data-tour-back="1">Change the league</button></div>';
+ }
+ const d=tourDraftGet();
+ const chosen=teams.includes(d.team)?d.team:teams[0];
+ return '<p>'+e(leagueLabel(entry.c))+' holds '+teams.length+' teams. Choose yours from the dropdown, then press Use this team.</p>'
+ +'<label for="tourTeamSelect">Your team in this league</label>'
+ +'<select id="tourTeamSelect" aria-describedby="tourTeamHelp">'+teams.map(n=>'<option value="'+e(n)+'"'+(n===chosen?" selected":"")+'>'+e(n)+'</option>').join('')+'</select>'
+ +'<p id="tourTeamInfo" role="status">'+e(tourTeamInfoText(entry.c,chosen))+'</p>'
+ +'<p id="tourTeamHelp" class="muted">Every team in this league is in the dropdown. The captain, wicketkeeper and squad size come from the league data or your own sheet.</p>'
+ +'<div class="row"><button type="button" id="tourTeamNext">Use this team</button><button type="button" class="secondary" data-tour-back="1">Change the league</button></div>';
+}
+function tourStepSquad(entry,team){
+ return '<p>You are <strong>'+e(team||"your team")+'</strong> in '+e(leagueLabel(entry.c))+'. Paste the player rows from your sheet below, or open the sheet saved as text or CSV. One line per player: PLAYER, then tournament, edition, team, name, B1 or B2 or B3, role.</p>'
+ +'<label for="tourPackText">Your squad from the sheet</label>'
+ +'<textarea id="tourPackText" rows="8" aria-describedby="tourPackHelp" style="width:100%">'+e(tourPackText)+'</textarea>'
+ +'<p id="tourPackHelp" class="muted">A tab, a vertical bar or a comma separates columns. A hash sign starts a note line. Team rows in the same sheet are kept, so a league can come from the sheet itself.</p>'
+ +'<label for="tourPackFile">Or open the sheet saved as text or CSV</label>'
+ +'<input type="file" id="tourPackFile" accept=".txt,.csv,.tsv,text/plain,text/csv">'
+ +'<div class="row"><button type="button" id="tourPackImport">Import this squad</button>'
+ +((squadDraft||[]).length>=11?'<button type="button" class="secondary" id="tourUseSquad">Use the squad already on this device ('+squadDraft.length+' players)</button>':'')
+ +'<button type="button" class="secondary" data-tour-back="2">Change the team</button></div>'
+ +'<p role="status">Squad on this device: '+(squadDraft||[]).length+' of 15 players.</p>';
+}
+function tourStepStart(entry,team){
+ const info=tourXIInfo();
+ const season=tourSeasonSummary(entry.c,team);
+ const ready=info.ok&&tourPlanReady();
+ const running=leagueActive();
+ const runningCard=running?('<div class="card" role="status"><h2>A season is already running</h2><p>'+e(running.label)+'. You are '+e(running.myTeam)+'. Finish it or close it before starting this tournament.</p><button type="button" id="tourOpenSeason">Open my running season</button></div>'):'';
+ return runningCard+'<p>Everything is ready. Check the summary below, then start.</p>'
+ +'<div class="card"><h2>Your tournament</h2>'
+ +'<p>League: '+e(leagueLabel(entry.c))+'</p>'
+ +'<p>Your team: <strong>'+e(team)+'</strong></p>'
+ +'<p>Teams in this season: '+season.count+'. Each team plays every other team once, so you have '+season.mine+' league match'+(season.mine===1?"":"es")+', then '+(season.count>=4?"semi-finals and a final":"a final")+'.</p>'
+ +'<p>Squad: '+info.roster.length+' players. Playing eleven: '+info.xi.length+' (B1 '+info.b1+', B2 '+info.b2+', B3 '+info.b3+'). '+(ready?"The eleven and the bowling plan are ready.":"The eleven is not ready yet: it needs 11 players, at least 4 B1, at least 3 B2, at most 4 B3, and enough bowlers for 20 overs.")+'</p>'
+ +'<p class="muted">The other fixtures in the league are simulated. Every match you play is 20 overs. B1 bat runs count double.</p></div>'
+ +'<div class="row"><button type="button" id="tourStart">Start the tournament</button>'
+ +'<button type="button" class="secondary" id="tourChangeXI">Change my playing XI</button>'
+ +'<button type="button" class="secondary" data-tour-back="3">Back to the squad</button></div>';
+}
 function tournamentsScreen(){
- let tiers=[...new Set(TOURNAMENTS.map(t=>t.tier))];
- return topBar()+'<div class="screen"><h1>Offline Tournaments Versus Computer</h1><p>Win three rounds. Lose or quit and this tournament ends. Prize is in-game money.</p>'
- +(activeTournament()?'<div class="card" role="status"><h2>In progress: '+e(tournamentInfo()?.name||"Tournament")+'</h2><p>Round '+player.offlineTournament.round+' of '+player.offlineTournament.requiredWins+'; matches won '+player.offlineTournament.wins+'.</p>'+(resumableMatch()&&isTournamentMode(player.matchCheckpoint.state.setup.mode)?'<button id="resumeTourMatch">Resume current tournament match</button>':'<button id="nextTourRound">'+(player.offlineTournament.round===2?"Start Second Match":player.offlineTournament.round===3?"Start Third Match":"Start First Match")+'</button>')+'</div>':'')
- +tiers.map(tier=>'<h2>'+e(tier)+'</h2><div class="grid">'+TOURNAMENTS.filter(t=>t.tier===tier).map(t=>{
-   let unlocked=tournamentUnlocked(t,player);
-   return '<div class="card"><b>'+(unlocked?"✅":"🔒")+' '+e(t.name)+'</b>'
-    +(unlocked?'<p>Prize: '+money(t.prize)+' in-game money</p><button data-enter="'+t.id+'" class="secondary" '+(activeTournament()?'disabled':'')+'>Start offline tournament</button>':'<p class="muted">Requires level '+(t.reqLevel||1)+', '+t.reqMatches+' matches and '+t.reqWins+' wins.</p>');
- }).join("")+'</div>').join("")
- +'</div>';
+ const draft=tourDraftGet();
+ const entry=tourLeagueEntry(draft.leagueKey);
+ const step=entry?draft.step:1;
+ const season=leagueSeasonGet();
+ const live=season&&season.fromTournament?('<div class="card"><h2>'+(season.status==="active"?"Tournament in progress":"Last tournament")+': '+e(season.label)+'</h2><p>You are '+e(season.myTeam)+'. '+(season.status==="active"?("Round "+Math.min(season.round+1,season.rounds.length)+" of "+season.rounds.length+"."):("Champion: "+e(season.champion||"none")+"."))+'</p><button type="button" id="tourOpenSeason">Open '+(season.status==="active"?"my tournament":"that tournament")+'</button></div>'):'';
+ const older=player.offlineTournament&&player.offlineTournament.status==="active"?('<div class="card" role="status"><h2>Older tournament in progress: '+e(tournamentInfo()?.name||"Tournament")+'</h2><p>Round '+player.offlineTournament.round+' of '+player.offlineTournament.requiredWins+'; matches won '+player.offlineTournament.wins+'.</p>'+(resumableMatch()&&isTournamentMode(player.matchCheckpoint.state.setup.mode)?'<button id="resumeTourMatch">Resume current tournament match</button>':'<button id="nextTourRound">'+(player.offlineTournament.round===2?"Start Second Match":player.offlineTournament.round===3?"Start Third Match":"Start First Match")+'</button>')+'</div>'):'';
+ let body;
+ if(step===2&&entry)body=tourStepTeam(entry);
+ else if(step===3&&entry)body=tourStepSquad(entry,draft.team);
+ else if(step===4&&entry)body=tourStepStart(entry,draft.team);
+ else body=tourStepLeague();
+ return topBar()+'<div class="screen"><h1 id="tourStepHeading" tabindex="-1">'+e("Tournament, step "+step+" of 4: "+TOUR_STEP_TITLES[step])+'</h1>'
+ +live+older+body
+ +'<p><button type="button" class="secondary" data-p="home">Home</button></p></div>';
 }
 function ibplAuctionScreen(){
  if(player.level<6)return topBar()+'<div class="screen"><h1>IBPL Auction</h1><p class="muted">Unlocks at National level (Level 6).</p></div>';
@@ -3147,7 +3496,7 @@ function bind(){
  let qb=document.getElementById("quitMatchBtn");if(qb)qb.onclick=()=>{if(confirm("Quit this match? No reward will be earned."))quitMatch()};
  // team
  let sx=document.getElementById("selectTeamXI");if(sx)sx.onclick=()=>{if(activeTournament()){announce("Select your tournament XI from the next-round button in Tournaments.",true);return}if(resumableMatch()){announce("Finish or quit your saved match before changing the XI.",true);return}matchSetupState.mode="team";page="selectXI";render()};
- let xf=document.getElementById("xiForm");if(xf)xf.onsubmit=async ev=>{ev.preventDefault();if(resumableMatch()){announce("Finish the saved match before changing the XI.",true);return}const old=player.playingXI;player.playingXI=[...xf.querySelectorAll('input[name="xi"]:checked')].map(x=>x.value);if(!teamCompositionOK()){player.playingXI=old;msg="Select exactly 11: at least 4 B1, 3 B2 and at most 4 B3.";announce(msg,true);render();return}if(await pushCloud()){page="matchSetup";msg="Playing XI saved. Check overs and bowling eligibility."}else msg=err;render()};
+ let xf=document.getElementById("xiForm");if(xf)xf.onsubmit=async ev=>{ev.preventDefault();if(resumableMatch()){announce("Finish the saved match before changing the XI.",true);return}const old=player.playingXI;player.playingXI=[...xf.querySelectorAll('input[name="xi"]:checked')].map(x=>x.value);if(!teamCompositionOK()){player.playingXI=old;msg="Select exactly 11: at least 4 B1, 3 B2 and at most 4 B3.";announce(msg,true);render();return}if(await pushCloud()){page=xiReturnPage||"matchSetup";xiReturnPage=null;msg="Playing XI saved."+(page==="tournaments"?" Step 4 of 4: start the tournament.":" Check overs and bowling eligibility.")}else msg=err;render()};
  let tf=document.getElementById("teamForm");if(tf)tf.onsubmit=async(ev)=>{
   ev.preventDefault();
   if(!canChangeProfile()||dashboardBusy)return;if(resumableMatch()||activeTournament()){announce("Finish saved matches and tournaments before creating a team.",true);return}
@@ -3193,6 +3542,19 @@ function bind(){
  document.querySelectorAll("[data-league-view]").forEach(b=>b.onclick=()=>{leagueView=b.dataset.leagueView;leagueMsg="";render()});
  document.querySelectorAll("[data-league-back]").forEach(b=>b.onclick=()=>{leagueView=b.dataset.leagueBack;render()});
  document.querySelectorAll("[data-sim-strategy]").forEach(b=>b.onclick=()=>simSetStrategy(b.dataset.simStrategy));
+ // tournament: league, then team, then squad, then start
+ document.querySelectorAll("[data-tour-league]").forEach(b=>b.onclick=()=>tourChooseLeague(b.dataset.tourLeague));
+ document.querySelectorAll("[data-tour-back]").forEach(b=>b.onclick=()=>{const step=Number(b.dataset.tourBack)||1;tourGoStep(step);announce("Back to step "+step+" of 4: "+TOUR_STEP_TITLES[step]+".",true)});
+ let tourTeamBtn=document.getElementById("tourTeamNext");if(tourTeamBtn)tourTeamBtn.onclick=tourChooseTeam;
+ let tourSelect=document.getElementById("tourTeamSelect");
+ if(tourSelect)tourSelect.onchange=()=>{const e0=tourLeagueEntry(tourDraftGet().leagueKey),info=document.getElementById("tourTeamInfo");if(e0&&info)info.textContent=tourTeamInfoText(e0.c,tourSelect.value)};
+ let tourPackBtn=document.getElementById("tourPackImport");if(tourPackBtn)tourPackBtn.onclick=tourImportFromBox;
+ let tourPackBox=document.getElementById("tourPackText");if(tourPackBox)tourPackBox.oninput=()=>{tourPackText=tourPackBox.value};
+ let tourFile=document.getElementById("tourPackFile");if(tourFile)tourFile.onchange=()=>tourReadFile(tourFile);
+ let tourUseBtn=document.getElementById("tourUseSquad");if(tourUseBtn)tourUseBtn.onclick=tourUseCurrentSquad;
+ let tourStartBtn=document.getElementById("tourStart");if(tourStartBtn)tourStartBtn.onclick=tourStart;
+ let tourXI=document.getElementById("tourChangeXI");if(tourXI)tourXI.onclick=()=>{xiReturnPage="tournaments";matchSetupState={...matchSetupState,mode:"league",format:"T20",innings:2,overs:20,wicketsLimit:10,toss:null};page="selectXI";announce("Choose your playing eleven, then start the tournament.",true);render()};
+ let tourOpen=document.getElementById("tourOpenSeason");if(tourOpen)tourOpen.onclick=()=>{leagueView="season";page="leagues";render()};
  let lf=document.getElementById("leagueLineupForm");
  if(lf)lf.onsubmit=ev=>{ev.preventDefault();const d=leagueDraftGet()||{};d.teams=[...lf.querySelectorAll('input[name="leagueTeam"]:checked')].map(x=>x.value);leagueDraftSet(d);leagueStartSeason()};
  let lp=document.getElementById("leaguePlayBtn");if(lp)lp.onclick=leaguePrepareMatch;
@@ -3251,7 +3613,7 @@ const LEAGUE_MAX_TEAMS=12;
 
 function leagueAll(){return Array.isArray(LEAGUE_DATA)?LEAGUE_DATA:[]}
 function leaguePlayable(){return leagueAll().map((c,i)=>({c,i})).filter(x=>Array.isArray(x.c.t)&&x.c.t.length>=2)}
-function leagueLabel(c){return c.n+" "+c.e+" ("+c.y+")"}
+function leagueLabel(c){const name=String((c&&c.n)||"League"),ed=String((c&&c.e)||""),yr=String((c&&c.y)||"");let out=[name,ed].filter(Boolean).join(" ");if(yr&&!out.includes(yr))out+=" ("+yr+")";return out}
 function leagueHash(str){let h=2166136261;for(let i=0;i<String(str).length;i++){h^=String(str).charCodeAt(i);h=Math.imul(h,16777619)>>>0}return h>>>0}
 function seededRand(seed){let x=(seed||1)>>>0||1;return()=>{x^=x<<13;x>>>=0;x^=x>>>17;x^=x<<5;x>>>=0;return x/4294967296}}
 function leagueStrength(name){return .30+(leagueHash(String(name))%1000)/1000*.55}
@@ -3433,6 +3795,7 @@ function leagueQuitSeason(){
 
 
 /* ---- Playing a league fixture through the normal team match ---- */
+function tournamentLeagueMatch(){return matchSetupState.mode==="league"&&!!leagueActive()?.fromTournament}
 function leagueOpponentName(){
  const s=leagueActive();
  if(!s||!s.pending)return "Opponent";
@@ -3445,9 +3808,15 @@ function leaguePrepareMatch(){
  if(resumableMatch()){leagueMsg="Finish or quit the saved match first.";announce(leagueMsg,true);render();return}
  const next=leagueNextMine(s);
  if(!next){leagueMsg="No match of yours is due. Simulate the other fixtures first.";announce(leagueMsg,true);render();return}
- if(!player.teamId||!teamKey(player.teamId)){page="teamCreate";msg="League matches are played by your own team, and you do not have one yet. Create your team here first.";announce(msg,true);render();return}
- if(!player.teamProgressById?.[player.teamId]||player.teamProgressById[player.teamId].ownerUid!==player.uid){page="dashboard";dashboardStatus="Enable your team dashboard for "+player.teamId+" before playing a league match. Press Enable dashboard for your team below.";msg=dashboardStatus;announce(msg,true);render();return}
- if(squadDraft.length!==15){page="mySquad";msg="A league match needs a 15-player squad. Add players, or import a squad data pack, then come back.";announce(msg,true);render();return}
+ if(s.fromTournament===true){
+  // A tournament season is played by the league team he picked, so there is no
+  // separate team id or dashboard to enable. The imported squad is the team.
+  if((squadDraft||[]).length<11){page="mySquad";msg="A tournament match needs at least 11 players in your squad. Import your sheet, or add players, then come back.";announce(msg,true);render();return}
+ }else{
+  if(!player.teamId||!teamKey(player.teamId)){page="teamCreate";msg="League matches are played by your own team, and you do not have one yet. Create your team here first.";announce(msg,true);render();return}
+  if(!player.teamProgressById?.[player.teamId]||player.teamProgressById[player.teamId].ownerUid!==player.uid){page="dashboard";dashboardStatus="Enable your team dashboard for "+player.teamId+" before playing a league match. Press Enable dashboard for your team below.";msg=dashboardStatus;announce(msg,true);render();return}
+  if(squadDraft.length!==15){page="mySquad";msg="A league match needs a 15-player squad. Add players, or import a squad data pack, then come back.";announce(msg,true);render();return}
+ }
  s.pending={phase:s.phase,round:s.round,stage:next.f.stage||null,a:next.f.a,b:next.f.b};
  player.leagueSeason=s;saveLocal();
  matchSetupState={...matchSetupState,mode:"league",format:"T20",innings:2,overs:s.overs||20,wicketsLimit:10,toss:null};
@@ -3531,6 +3900,7 @@ function leagueCompsScreen(){
  }).join(''):'<p class="muted">None.</p>');
  return topBar()+nav()+'<div class="screen"><h1>Leagues and points table</h1>'
  +'<p>Choose a real blind cricket competition, then your team from that competition\'s own team list. Every season has fixtures, a points table you can hear as a list, and semi-finals and a final. League matches are 20 overs here whatever the real format, so a season stays playable.</p>'
+ +(leagueActive()?'<div class="card"><h2>Your running season</h2><p>'+e(leagueActive().label)+'. You are '+e(leagueActive().myTeam)+'.'+(leagueActive().fromTournament?" Started from Tournaments.":"")+'</p><button type="button" data-league-view="season">Open my season</button></div>':'')
  +(leagueMsg?'<p role="status">'+e(leagueMsg)+'</p>':'')
  +block("Men's competitions",men)+block("Women's competitions",women)
  +(c.pack.length?'<h2>From your squad data pack</h2>'+c.pack.map((p,i)=>'<div class="card"><b>'+e(p.n)+' '+e(p.e)+'</b><p>'+p.t.length+' teams imported from your data pack.</p><button type="button" data-league-pack="'+i+'">Open '+e(p.n)+'</button></div>').join(''):'')
@@ -3582,9 +3952,9 @@ function leagueSeasonScreen(){
  else if(next)status='<p role="status">Round '+(s.phase==="rounds"?(s.round+1)+" of "+s.rounds.length:s.phase)+'. Your next match: <strong>'+e(next.f.a)+' versus '+e(next.f.b)+'</strong>.'+(next.kind==="final"?' This is the '+e(next.f.stage)+'.':'')+'</p>';
  else status='<p role="status">No match of yours is due in this round. Simulate the other fixtures to move the season on.</p>';
  return topBar()+nav()+'<div class="screen"><h1>'+e(s.label)+'</h1>'
- +'<p>You are <strong>'+e(s.myTeam)+'</strong>.'+(mineRow?' Position '+(mine+1)+' of '+rows.length+', '+mineRow.pts+' points from '+mineRow.p+' matches.':'')+'</p>'
+ +'<p>You are <strong>'+e(s.myTeam)+'</strong>.'+(s.fromTournament?' Started from Tournaments.':'')+(mineRow?' Position '+(mine+1)+' of '+rows.length+', '+mineRow.pts+' points from '+mineRow.p+' matches.':'')+'</p>'
  +status
- +(leagueMsg?'<p role="status">'+e(leagueMsg)+'</p>':'')
+ +((leagueMsg&&s.status==="active")?'<p role="status">'+e(leagueMsg)+'</p>':'')
  +'<div class="row">'
  +(s.status==="active"&&next?'<button type="button" id="leaguePlayBtn">Play this match ball by ball</button>':'')
  +(s.status==="active"?'<button type="button" class="secondary" id="leagueSimBtn">Simulate the other fixtures</button>':'')
