@@ -5,7 +5,6 @@
 <meta property="og:type" content="website">
 <meta property="og:title" content="Blind Cricket Pro Ultimate">
 <meta property="og:description" content="Play the ultimate blind cricket game.">
-<meta property="og:url" content="https://choudharyshyam5-ctrl.github.io/Blind_cricket/">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Blind Cricket Pro Ultimate">
 <meta name="twitter:description" content="Play the ultimate blind cricket game.">
@@ -130,24 +129,133 @@ textarea{display:block;width:100%;min-height:150px;padding:12px;border-radius:12
 <div id="live-gentle" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 <div id="live-urgent" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
 <script type="module">
-import{initializeApp}from"https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js";
-import{getAuth,onAuthStateChanged,signInWithPopup,GoogleAuthProvider,signOut,deleteUser}from"https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js";
-import{getFirestore,doc,getDoc,getDocFromServer,setDoc,collection,query,limit,startAfter,getDocs,where,runTransaction,deleteDoc,orderBy,onSnapshot,increment}from"https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
-
 /* ==================================================================
-   1. CORE ENGINE CONFIG
+   0. GUEST BUILD - NO SIGN-IN, NO SERVER
+   This is the play-test build of Blind Cricket. There is no Google
+   sign-in and no Firebase project behind it. Every "cloud" call the
+   game makes is answered by a small local store in this browser, so a
+   signed-out page cannot throw and no request ever leaves the tab.
+   Progress lives in localStorage under the guest player's own key.
    ================================================================== */
-const cfg=window.__FIREBASE_CONFIG__||{apiKey:"AIzaSyCFPUinpbamY58LSmu9aVUJNdwjXG7BdjU",authDomain:"blind-cricket-efc31.firebaseapp.com",projectId:"blind-cricket-efc31",storageBucket:"blind-cricket-efc31.firebasestorage.app",messagingSenderId:"121893939422",appId:"1:121893939422:web:5a90638fcadf0a2857ba4f",measurementId:"G-W3ZVRH1GCE"};
-const firebaseApp=initializeApp(cfg),auth=getAuth(firebaseApp),db=getFirestore(firebaseApp),root=document.getElementById("app");
-// Provisional admin gate: the owner confirmed this address. Tighten with the Firebase UID when supplied.
-// The UI check is not security; Firestore rules enforce the same Google-authenticated identity.
-const ADMIN_EMAIL="choudharyshyan5@gmail.com";
+const GUEST_UID="guest-local-player";
+const GUEST_STORE_KEY="blindCricketGuestStore_v1";
+const GUEST_USER={uid:GUEST_UID,email:"",emailVerified:false,isAnonymous:true,displayName:"Guest Player",photoURL:"",providerData:[]};
+const auth={currentUser:GUEST_USER};
+// One sentence reused everywhere an account-only feature is switched off.
+const GUEST_FEATURE_MSG="Is feature ke liye sign in chahiye. This guest build has no account, so this part is switched off.";
+
+/* ---- the local store that answers the game's database calls ---- */
+let guestStore={};
+try{const raw=JSON.parse(localStorage.getItem(GUEST_STORE_KEY)||"{}");guestStore=raw&&typeof raw==="object"?raw:{}}catch{guestStore={}}
+function guestStoreSave(){try{localStorage.setItem(GUEST_STORE_KEY,JSON.stringify(guestStore))}catch(x){console.warn("Guest store could not be saved",x)}}
+function guestStoreGet(path){return Object.prototype.hasOwnProperty.call(guestStore,path)?guestStore[path]:undefined}
+function guestStoreSet(path,data){guestStore[path]=data;guestStoreSave()}
+function guestClone(v){if(v===undefined)return undefined;try{return JSON.parse(JSON.stringify(v))}catch{return v}}
+function guestPathOf(ref){
+ if(!ref)return "";
+ if(typeof ref==="string")return ref.replace(/^\/+|\/+$/g,"");
+ if(ref.__guestPath!==undefined)return ref.__guestPath;
+ if(ref.__guestQuery)return ref.__guestQuery.path;
+ return "";
+}
+function guestRef(path){return {__guestPath:String(path||"").replace(/^\/+|\/+$/g,"")}}
+function guestJoin(parts){const segs=[];for(const p of parts){const s=guestPathOf(p);if(s)segs.push(s)}return segs.join("/").replace(/\/{2,}/g,"/")}
+function guestSnapshot(path){
+ const has=Object.prototype.hasOwnProperty.call(guestStore,path);
+ const id=String(path).split("/").pop()||String(path);
+ return {id,ref:guestRef(path),exists:()=>has,data:()=>has?guestClone(guestStore[path]):undefined};
+}
+function guestMerge(base,data){
+ const out={...(base||{})};
+ for(const [k,v] of Object.entries(data||{})){
+  if(v&&typeof v==="object"&&v.__guestIncrement!==undefined)out[k]=(Number(out[k])||0)+v.__guestIncrement;
+  else out[k]=guestClone(v);
+ }
+ return out;
+}
+function guestMatches(data,c){
+ if(!c||!c.__guestWhere)return true;
+ const {field,op,value}=c.__guestWhere,have=data?data[field]:undefined;
+ if(op==="==")return have===value;
+ if(op==="!=")return have!==value;
+ if(op===">")return have>value;
+ if(op===">=")return have>=value;
+ if(op==="<")return have<value;
+ if(op==="<=")return have<=value;
+ if(op==="in")return Array.isArray(value)&&value.includes(have);
+ if(op==="array-contains")return Array.isArray(have)&&have.includes(value);
+ return true;
+}
+
+/* ---- the Firestore-shaped functions the game imports ---- */
+function initializeApp(){return {__guestApp:true}}
+function getAuth(){return auth}
+function getFirestore(){return {__guestDb:true}}
+function GoogleAuthProvider(){}
+async function signInWithPopup(){const x=Error("Sign-in is not part of this guest build.");x.code="auth/guest-build";throw x}
+async function signOut(){return true}
+async function deleteUser(){return true}
+function doc(...parts){return guestRef(guestJoin(parts))}
+function collection(...parts){return guestRef(guestJoin(parts))}
+function query(target,...constraints){return {__guestQuery:{path:guestPathOf(target),constraints:constraints.filter(c=>c&&typeof c==="object")}}}
+function where(field,op,value){return {__guestWhere:{field,op,value}}}
+function orderBy(field,dir){return {__guestOrder:{field,dir:dir==="desc"?"desc":"asc"}}}
+function limit(n){return {__guestLimit:Number(n)||0}}
+function startAfter(){return {__guestSkip:true}}
+function increment(n){return {__guestIncrement:Number(n)||0}}
+async function getDoc(ref){return guestSnapshot(guestPathOf(ref))}
+async function getDocFromServer(ref){return guestSnapshot(guestPathOf(ref))}
+async function setDoc(ref,data,options){
+ const path=guestPathOf(ref)||"unfiled";
+ guestStore[path]=options&&options.merge?guestMerge(guestStore[path],data):guestMerge({},data);
+ guestStoreSave();
+}
+async function deleteDoc(ref){const p=guestPathOf(ref);if(Object.prototype.hasOwnProperty.call(guestStore,p)){delete guestStore[p];guestStoreSave()}}
+async function getDocs(target){
+ const q=target&&target.__guestQuery?target.__guestQuery:{path:guestPathOf(target),constraints:[]};
+ let rows=[];
+ for(const key of Object.keys(guestStore)){
+  if(q.path&&!(key===q.path||key.startsWith(q.path+"/")))continue;
+  const rest=q.path?key.slice(q.path.length+1):key;
+  if(!rest||rest.includes("/"))continue;
+  rows.push(guestSnapshot(key));
+ }
+ let data=rows.map(s=>({snap:s,data:s.data()}));
+ for(const c of q.constraints)if(c.__guestWhere)data=data.filter(r=>guestMatches(r.data,c));
+ const orders=q.constraints.filter(c=>c.__guestOrder);
+ for(const o of orders.slice().reverse()){
+  data.sort((a,b)=>{const x=a.data?.[o.field]??0,y=b.data?.[o.field]??0;if(x===y)return 0;const less=x<y?-1:1;return o.dir==="desc"?-less:less});
+ }
+ const lim=q.constraints.find(c=>c.__guestLimit);
+ if(lim&&lim.__guestLimit>0)data=data.slice(0,lim.__guestLimit);
+ const docs=data.map(r=>r.snap);
+ return {docs,size:docs.length,empty:docs.length===0,forEach:fn=>docs.forEach(fn)};
+}
+async function runTransaction(_db,fn){
+ const tx={
+  get:async ref=>guestSnapshot(guestPathOf(ref)),
+  set:(ref,data,options)=>{const p=guestPathOf(ref)||"unfiled";guestStore[p]=options&&options.merge?guestMerge(guestStore[p],data):guestMerge({},data)},
+  update:(ref,data)=>{const p=guestPathOf(ref)||"unfiled";guestStore[p]=guestMerge(guestStore[p],data)},
+  delete:(ref)=>{const p=guestPathOf(ref);if(Object.prototype.hasOwnProperty.call(guestStore,p))delete guestStore[p]}
+ };
+ const result=await fn(tx);
+ guestStoreSave();
+ return result;
+}
+// Nothing in this build listens for server pushes; the unsubscribe is a safe no-op.
+function onSnapshot(){return ()=>{}}
+function onAuthStateChanged(_auth,cb){setTimeout(()=>{try{cb(GUEST_USER)}catch(x){console.warn("guest auth callback",x)}},0);return ()=>{}}
+const db=getFirestore();
+let root;
+root=document.getElementById("app");
+// There is no admin account in this build. The Admin page, announcements and the
+// player list all need a signed-in owner, so this check is always false here.
 // DPDP: the notice version is stored with the consent, so a later change to the notice
 // asks the player again instead of reusing an old yes.
 const PRIVACY_VERSION="2026-12-22";
 let privacyReturnPage="home",deleteBusy=false;
 function consentCurrent(){return player.consent?.version===PRIVACY_VERSION}
-function isAdmin(){const u=auth.currentUser;return !!u&&u.email?.toLowerCase()===ADMIN_EMAIL&&u.emailVerified===true&&u.providerData?.some(p=>p.providerId==="google.com"&&p.email?.toLowerCase()===ADMIN_EMAIL)}
+function isAdmin(){return false} // Guest build: no owner account is reachable from this page.
 
 
 const MANIFEST={"extra_default":{"label":"Stadium Default English","lang":"english","events":{"0":["extra/0/0 (2).mp3","extra/0/0 (3).mp3","extra/0/0. .aac","extra/0/0.mp3","extra/0/0Commentary. .mp3","extra/0/0Sound. .mp3"],"1":["extra/1/1 runs.mp3","extra/1/1 sound.mp3","extra/1/1.mp3","extra/1/1Effect. .mp3","extra/1/1single.aac","extra/1/1sound Effect.mp3"],"100":["extra/100/100 runs. .mp3","extra/100/100.mp3.aac"],"100p":["extra/100 partner ship/100 partnership sound.mp3"],"2":["extra/2/2 runs.mp3","extra/2/2. .mp3","extra/2/2.aac","extra/2/2.mp3","extra/2/2runs4.mp3"],"3":["extra/3/3 runs.mp3","extra/3/3.mp3","extra/3/3Sound. .mp3"],"4":["extra/4/4 runs.mp3","extra/4/4 sound. .mp3","extra/4/4.mp3","extra/4/4runs.2.mp3","extra/4/4runs.mp3","extra/4/Excellent shot four runs. .mp3","extra/4/powerful drive for 4runs.mp3"],"5":["extra/5/5 runs customSound. .mp3","extra/5/5 runs.mp3","extra/5/5.mp3","extra/5/5Effect. .mp3","extra/5/5Sound. .mp3"],"50":["extra/50/50 .3gp","extra/50/50 custom sound.mp3","extra/50/50runs.mp3","extra/50/sound of 50.mp3"],"6":["extra/6/6 (2).mp3","extra/6/6 runs of Shahid Afridi. .m4a","extra/6/6 sound. .mp3","extra/6/6- Commentary. .3gp","extra/6/6-2.mp3","extra/6/6-3.mp3","extra/6/6-4.mp3","extra/6/6-5.mp3","extra/6/6-6.mp3","extra/6/6-7.mp3","extra/6/6-8. .mp3","extra/6/6.mp3","extra/6/6runs.mp3","extra/6/6runs1.mp3","extra/6/6runs2.mp3"],"clock":["extra/clock/Timer. .mp3","extra/clock/clock timer sound.m4a"],"duckout":["extra/duck out/Duck oug.mp3","extra/duck out/duk out.2.mp3"],"hattrick":["extra/hat trick/Hattrick sound. .mp3","extra/hat trick/hatrick.mp3"],"noball":["extra/noball/No ball. In English. .mp3","extra/noball/no ball 3.mp3","extra/noball/no ball.mp3"],"out":["extra/out/Bold him. .mp3","extra/out/Catch out sound.mp3","extra/out/Catchout.mp3","extra/out/Gone sound. .mp3","extra/out/Out sound clip.aac","extra/out/Quat behind .mp3","extra/out/bold him2.mp3","extra/out/bold him3.mp3","extra/out/catch out sound-2.mp3","extra/out/wicked sound.mp3"],"toss":["extra/toss/Flip coin. .mp3","extra/toss/Toss coin flip. .mp3","extra/toss/coin_flip.mp3"],"win":["extra/win/win.mp3"]},"count":77},"stadium1":{"label":"Stadium One","lang":"english","events":{"0":["extra/01. MK International Stadium/0/0.mp3"],"1":["extra/01. MK International Stadium/1/1 run-1.mp3","extra/01. MK International Stadium/1/1-1.mp3","extra/01. MK International Stadium/1/1.m4a","extra/01. MK International Stadium/1/1run (1).mp3"],"100":["extra/01. MK International Stadium/100/100.mp3"],"100p":["extra/01. MK International Stadium/100 p/100 partner ship.mp3"],"2":["extra/01. MK International Stadium/2/2 (1).m4a","extra/01. MK International Stadium/2/2 (2).m4a","extra/01. MK International Stadium/2/2 runs.mp3","extra/01. MK International Stadium/2/2-1.mp3","extra/01. MK International Stadium/2/2.m4a","extra/01. MK International Stadium/2/2.mp3"],"3":["extra/01. MK International Stadium/3/3-1.mp3","extra/01. MK International Stadium/3/3.mp3"],"4":["extra/01. MK International Stadium/4/4 (1) (1).m4a","extra/01. MK International Stadium/4/4 (1).m4a","extra/01. MK International Stadium/4/4 (2).m4a","extra/01. MK International Stadium/4/4 runs (1).mp3","extra/01. MK International Stadium/4/4-1.mp3","extra/01. MK International Stadium/4/4.m4a","extra/01. MK International Stadium/4/4.mp3"],"5":["extra/01. MK International Stadium/5/5.mp3"],"50":["extra/01. MK International Stadium/50/50 (1).m4a","extra/01. MK International Stadium/50/50 (1).mp3","extra/01. MK International Stadium/50/50.m4a","extra/01. MK International Stadium/50/50.mp3"],"50p":["extra/01. MK International Stadium/50 p/50 partner ship.mp3"],"6":["extra/01. MK International Stadium/6/6-1.mp3","extra/01. MK International Stadium/6/6.m4a","extra/01. MK International Stadium/6/6.mp3","extra/01. MK International Stadium/6/6┬ú1.m4a"],"duckout":["extra/01. MK International Stadium/duck out/duck-out sound (1).mp3"],"hattrick":["extra/01. MK International Stadium/hat trick/Hattrick .mp3"],"lose":["extra/01. MK International Stadium/lose/lose. sound.ogg"],"noball":["extra/01. MK International Stadium/noball/no ball.m4a"],"out":["extra/01. MK International Stadium/out/Bold.m4a","extra/01. MK International Stadium/out/Bold.mp3","extra/01. MK International Stadium/out/Out-1.mp3","extra/01. MK International Stadium/out/bold-1.mp3","extra/01. MK International Stadium/out/bold-2.mp3","extra/01. MK International Stadium/out/bold-3.mp3","extra/01. MK International Stadium/out/catch out (1).m4a","extra/01. MK International Stadium/out/catch out-1 (1).m4a","extra/01. MK International Stadium/out/catch out.m4a","extra/01. MK International Stadium/out/out.mp3"],"toss":["extra/01. MK International Stadium/toss/toss 2.mp3","extra/01. MK International Stadium/toss/tosse 1.mp3"],"win":["extra/01. MK International Stadium/win/win sound.ogg"]},"count":49},"stadium2":{"label":"Stadium Two","lang":"english","events":{"0":["extra/02/0/Don't ball1.  (2).mp3"],"1":["extra/02/1/1 runs.mp3"],"100":["extra/02/100/100.mp3 (1).aac"],"100p":["extra/02/100 p/100 partnership sound (1).mp3"],"2":["extra/02/2/2 (1).mp3"],"3":["extra/02/3/3 (1).mp3","extra/02/3/3.wav"],"4":["extra/02/4/4.wav"],"5":["extra/02/5/5 runs (1).mp3","extra/02/5/5 runs customSound.  (1).mp3"],"50":["extra/02/50/50 (1).mp3","extra/02/50/50 custom sound (1).mp3"],"50p":["extra/02/50 p/50 partnership custom sound (1).mp3"],"6":["extra/02/6/6 (1).mp3","extra/02/6/6 sound.  (2).mp3","extra/02/6/6.wav","extra/02/6/6Sound in Hindi.  (1).mp3"],"lose":["extra/02/lose/Lose sound effect (1).mp3"],"out":["extra/02/out/Out sound clip (1).aac","extra/02/out/wkt st.mp3"],"toss":["extra/02/toss/toss 2.mp3","extra/02/toss/tosse 1.mp3"]},"count":22},"stadium3":{"label":"Stadium Three","lang":"english","events":{"0":["extra/03/0/0.mp3","extra/03/0/no.mp3"],"1":["extra/03/1/1 r 1.mp3","extra/03/1/1 r.mp3","extra/03/1/1 run-1.mp3","extra/03/1/1-1.mp3","extra/03/1/1.m4a","extra/03/1/1run (1).mp3"],"100":["extra/03/100/100.mp3"],"100p":["extra/03/100 partner ship/100 partner ship.mp3"],"2":["extra/03/2/2 (1).m4a","extra/03/2/2 r 2.mp3","extra/03/2/2 runs.mp3","extra/03/2/2-1.mp3","extra/03/2/2.m4a","extra/03/2/2.mp3","extra/03/2/2r.m4a"],"3":["extra/03/3/3-1.mp3","extra/03/3/3.mp3"],"4":["extra/03/4/4 (1) (1).m4a","extra/03/4/4 (1).m4a","extra/03/4/4 (2).m4a","extra/03/4/4 r 2.mp3","extra/03/4/4 r 3.mp3","extra/03/4/4 r.mp3","extra/03/4/4 runs (1).mp3","extra/03/4/4-1.mp3","extra/03/4/4.m4a","extra/03/4/4.mp3"],"5":["extra/03/5/5.mp3"],"50":["extra/03/50/50 (1).m4a","extra/03/50/50 (1).mp3","extra/03/50/50.m4a","extra/03/50/50.mp3"],"50p":["extra/03/50partnership/50 partner ship.mp3"],"6":["extra/03/6/6 r 1.mp3","extra/03/6/6 r 3.mp3","extra/03/6/6 r 4.mp3","extra/03/6/6 r.mp3","extra/03/6/6-1.mp3","extra/03/6/6.m4a","extra/03/6/6.mp3","extra/03/6/6┬ú1.m4a"],"clock":["extra/03/clock/clock timer sound.m4a"],"duckout":["extra/03/duckout/duck-out sound (1).mp3"],"hattrick":["extra/03/Hattrick/Hattrick .mp3"],"lose":["extra/03/lose/Lose game music. .mp3","extra/03/lose/lose. sound.ogg"],"noball":["extra/03/noball/no ball-1.mp3","extra/03/noball/no ball-2.mp3","extra/03/noball/no ball.m4a"],"out":["extra/03/out/Bold.m4a","extra/03/out/Bold.mp3","extra/03/out/Out-1.mp3","extra/03/out/bold-1.mp3","extra/03/out/bold-2.mp3","extra/03/out/bold-3.mp3","extra/03/out/catch out (1).m4a","extra/03/out/catch out-1 (1).m4a","extra/03/out/catch out.m4a","extra/03/out/out.mp3"],"toss":["extra/03/toss/toss 2.mp3","extra/03/toss/tosse 1.mp3"],"warning":["extra/03/warning/Ring. Bell. .mp3","extra/03/warning/Warning whistle. .mp3","extra/03/warning/warning bell sound.mp3"],"win":["extra/03/win/win sound.ogg"]},"count":67},"stadium4_urdu":{"label":"Urdu One","lang":"urdu","events":{"0":["extra/04. Urdu,/0/Sound of zero run.mp3","extra/04. Urdu,/0/dod ball in urdu.mp3","extra/04. Urdu,/0/dod ball.2 in urdu.mp3","extra/04. Urdu,/0/dod ball.3 in urdu.mp3","extra/04. Urdu,/0/dod ball.4.mp3","extra/04. Urdu,/0/don't ball commentary by tariq saeed.mp3"],"1":["extra/04. Urdu,/1/1run in urdu.mp3","extra/04. Urdu,/1/1run.10.mp3","extra/04. Urdu,/1/1run.11 in urdu.mp3","extra/04. Urdu,/1/1run.2 in urdu.mp3","extra/04. Urdu,/1/1run.3 in urdu.mp3","extra/04. Urdu,/1/1run.4 in urdu.mp3","extra/04. Urdu,/1/1run.5 in urdu.mp3","extra/04. Urdu,/1/1run.6 in urdu.mp3","extra/04. Urdu,/1/1run.7 in urdu.mp3","extra/04. Urdu,/1/1run.8 in urdu.mp3","extra/04. Urdu,/1/1run.9.mp3","extra/04. Urdu,/1/1run.mp3"],"100":["extra/04. Urdu,/100/100.mp3.aac"],"100p":["extra/04. Urdu,/100 p/100 partnership sound.mp3"],"2":["extra/04. Urdu,/2/2runs in urdu.mp3","extra/04. Urdu,/2/2runs.2 in urdu.mp3","extra/04. Urdu,/2/2runs.3 in urdu.mp3","extra/04. Urdu,/2/2runs.4.mp3","extra/04. Urdu,/2/2runs.5 in urdu.mp3","extra/04. Urdu,/2/2runs.mp3"],"3":["extra/04. Urdu,/3/3.mp3","extra/04. Urdu,/3/3Sound. .mp3","extra/04. Urdu,/3/3runs in urdu.mp3"],"4":["extra/04. Urdu,/4/4runs in urdu.mp3","extra/04. Urdu,/4/4runs.10 in urdu.mp3","extra/04. Urdu,/4/4runs.11 in urdu.mp3","extra/04. Urdu,/4/4runs.2 in urdu.mp3","extra/04. Urdu,/4/4runs.3 in urdu.mp3","extra/04. Urdu,/4/4runs.4 in urdu.mp3","extra/04. Urdu,/4/4runs.5 in urdu.mp3","extra/04. Urdu,/4/4runs.6.mp3","extra/04. Urdu,/4/4runs.7 in urdu.mp3","extra/04. Urdu,/4/4runs.8 in urdu.mp3","extra/04. Urdu,/4/4runs.9 in urdu.mp3","extra/04. Urdu,/4/four sound in hindi.mp3","extra/04. Urdu,/4/its a 4.mp3"],"5":["extra/04. Urdu,/5/5 runs customSound. .mp3","extra/04. Urdu,/5/5Sound. .mp3"],"50":["extra/04. Urdu,/50/50 runs sound in hindi.mp3"],"6":["extra/04. Urdu,/6/6Sound in Hindi. .mp3","extra/04. Urdu,/6/6runs by babar azam in urdu.mp3","extra/04. Urdu,/6/6runs by babar azam.2.mp3","extra/04. Urdu,/6/6runs in urdu.mp3","extra/04. Urdu,/6/6runs.10 in urdu.mp3","extra/04. Urdu,/6/6runs.11 in urdu.mp3","extra/04. Urdu,/6/6runs.12 in urdu.mp3","extra/04. Urdu,/6/6runs.13 in urdu.mp3","extra/04. Urdu,/6/6runs.14 in urdu.mp3","extra/04. Urdu,/6/6runs.15 in urdu.mp3","extra/04. Urdu,/6/6runs.3 in urdu.mp3","extra/04. Urdu,/6/6runs.4 in urdu.mp3","extra/04. Urdu,/6/6runs.5 in urdu.mp3","extra/04. Urdu,/6/6runs.6.mp3","extra/04. Urdu,/6/6runs.7 in urdu.mp3","extra/04. Urdu,/6/6runs.8.mp3","extra/04. Urdu,/6/6runs.9 in urdu.mp3","extra/04. Urdu,/6/6runs.mp3","extra/04. Urdu,/6/its a six.mp3","extra/04. Urdu,/6/sixer sound in hindi.mp3"],"duckout":["extra/04. Urdu,/duck out/duk out.2.mp3"],"hattrick":["extra/04. Urdu,/hat trick/hatrick.mp3"],"noball":["extra/04. Urdu,/noball/no ball-1.mp3","extra/04. Urdu,/noball/no ball2.2.mp3"],"out":["extra/04. Urdu,/out/LBW Out.2 in urdu.mp3","extra/04. Urdu,/out/LBW out in urdu.mp3","extra/04. Urdu,/out/Out sound in Hindi. .mp3","extra/04. Urdu,/out/bold him.2.mp3","extra/04. Urdu,/out/bold him.mp3","extra/04. Urdu,/out/catch out in urdu.mp3","extra/04. Urdu,/out/catch out.2 in urdu.mp3","extra/04. Urdu,/out/catch out.3 in urdu.mp3","extra/04. Urdu,/out/catch out.4.mp3","extra/04. Urdu,/out/catch out.5 in urdu.mp3","extra/04. Urdu,/out/catch out.mp3","extra/04. Urdu,/out/clean bold in urdu.mp3","extra/04. Urdu,/out/out hay sound.mp3","extra/04. Urdu,/out/run out in urdu.mp3","extra/04. Urdu,/out/wicked sound in urdu 1.mp3","extra/04. Urdu,/out/wicked sound in urdu 2.mp3","extra/04. Urdu,/out/wicket sound in hindi.mp3"]},"count":86},"english_hayden":{"label":"English One - Matthew Hayden","lang":"english","events":{"0":["english/English - Matthew Hayden/0/0-1.mp3"],"1":["english/English - Matthew Hayden/1/1-1.mp3"],"2":["english/English - Matthew Hayden/2/2-1.mp3","english/English - Matthew Hayden/2/2-2.mp3"],"3":["english/English - Matthew Hayden/3/3-1.mp3"],"4":["english/English - Matthew Hayden/4/4-1.mp3","english/English - Matthew Hayden/4/4-2.mp3","english/English - Matthew Hayden/4/4-3.mp3"],"6":["english/English - Matthew Hayden/6/6-1.mp3","english/English - Matthew Hayden/6/6-2.mp3","english/English - Matthew Hayden/6/6-3.mp3"],"noball":["english/English - Matthew Hayden/noball/noball-1.mp3","english/English - Matthew Hayden/noball/noball-2.mp3"],"out":["english/English - Matthew Hayden/out/out-1.mp3","english/English - Matthew Hayden/out/out-2.mp3"]},"count":15},"english_isa":{"label":"English Two - Isa Guha","lang":"english","events":{"0":["english/English - Isa Guha/0/0-1.mp3"],"1":["english/English - Isa Guha/1/1-1.mp3"],"2":["english/English - Isa Guha/2/2-1.mp3","english/English - Isa Guha/2/2-2.mp3"],"3":["english/English - Isa Guha/3/3-1.mp3"],"4":["english/English - Isa Guha/4/4-1.mp3"],"6":["english/English - Isa Guha/6/6-1.mp3","english/English - Isa Guha/6/6-2.mp3"],"noball":["english/English - Isa Guha/noball/noball-1.mp3"],"out":["english/English - Isa Guha/out/out-1.mp3"],"win":["english/English - Isa Guha/win/win.mp3"]},"count":11},"hindi_akash":{"label":"Hindi One - Akash Chopra","lang":"hindi","events":{"0":["hindi/Hindi - Akash Chopra/0/0-1.mp3","hindi/Hindi - Akash Chopra/0/0-2.mp3","hindi/Hindi - Akash Chopra/0/0-3.mp3"],"1":["hindi/Hindi - Akash Chopra/1/1-1.mp3"],"2":["hindi/Hindi - Akash Chopra/2/2-1.mp3","hindi/Hindi - Akash Chopra/2/2-2.mp3","hindi/Hindi - Akash Chopra/2/2-3.mp3"],"4":["hindi/Hindi - Akash Chopra/4/4-1.mp3","hindi/Hindi - Akash Chopra/4/4-2.mp3","hindi/Hindi - Akash Chopra/4/4-3.mp3","hindi/Hindi - Akash Chopra/4/4-4.mp3"],"5":["hindi/Hindi - Akash Chopra/5/5-1.mp3"],"6":["hindi/Hindi - Akash Chopra/6/6-1.mp3","hindi/Hindi - Akash Chopra/6/6-2.mp3","hindi/Hindi - Akash Chopra/6/6-3.mp3","hindi/Hindi - Akash Chopra/6/6-4.mp3","hindi/Hindi - Akash Chopra/6/6-5.mp3","hindi/Hindi - Akash Chopra/6/6-6.mp3","hindi/Hindi - Akash Chopra/6/6-7.mp3"],"noball":["hindi/Hindi - Akash Chopra/noball/noball-1.mp3"],"out":["hindi/Hindi - Akash Chopra/out/out-1.mp3","hindi/Hindi - Akash Chopra/out/out-2.mp3","hindi/Hindi - Akash Chopra/out/out-3.mp3","hindi/Hindi - Akash Chopra/out/out-4.mp3","hindi/Hindi - Akash Chopra/out/out-5.mp3","hindi/Hindi - Akash Chopra/out/out-6.mp3"]},"count":26},"hindi_anjum":{"label":"Hindi Two - Anjum Chopra","lang":"hindi","events":{"0":["hindi/Hindi - Anjum Chopra/0/0-1.mp3"],"1":["hindi/Hindi - Anjum Chopra/1/1-1.mp3"],"2":["hindi/Hindi - Anjum Chopra/2/2-1.mp3"],"3":["hindi/Hindi - Anjum Chopra/3/3-1.mp3"],"4":["hindi/Hindi - Anjum Chopra/4/4-1.mp3"],"6":["hindi/Hindi - Anjum Chopra/6/6-1.mp3","hindi/Hindi - Anjum Chopra/6/6-2.mp3","hindi/Hindi - Anjum Chopra/6/6-3.mp3","hindi/Hindi - Anjum Chopra/6/6-4.mp3","hindi/Hindi - Anjum Chopra/6/6-5.mp3"],"noball":["hindi/Hindi - Anjum Chopra/noball/noball-1.mp3"],"out":["hindi/Hindi - Anjum Chopra/out/out-1.mp3"]},"count":12},"urdu_danish":{"label":"Urdu Two - Danish Naeem Abbasi","lang":"urdu","events":{"0":["urdu/Urdu - Danish Naeem Abbasi/0/0-1.mp3"],"1":["urdu/Urdu - Danish Naeem Abbasi/1/1-1.mp3"],"2":["urdu/Urdu - Danish Naeem Abbasi/2/2-1.mp3"],"3":["urdu/Urdu - Danish Naeem Abbasi/3/3-1.mp3"],"4":["urdu/Urdu - Danish Naeem Abbasi/4/4-1.mp3","urdu/Urdu - Danish Naeem Abbasi/4/4-2.mp3"],"6":["urdu/Urdu - Danish Naeem Abbasi/6/6-1.mp3","urdu/Urdu - Danish Naeem Abbasi/6/6-2.mp3","urdu/Urdu - Danish Naeem Abbasi/6/6-3.mp3"]},"count":9},"urdu_tariq":{"label":"Urdu Three - Tariq Saeed","lang":"urdu","events":{"0":["urdu/Urdu - Tariq Saeed/0/0-1.mp3","urdu/Urdu - Tariq Saeed/0/0-2.mp3"],"1":["urdu/Urdu - Tariq Saeed/1/1-1.mp3","urdu/Urdu - Tariq Saeed/1/1-2.mp3"],"2":["urdu/Urdu - Tariq Saeed/2/2-1.mp3","urdu/Urdu - Tariq Saeed/2/2-2.mp3","urdu/Urdu - Tariq Saeed/2/2-3.mp3","urdu/Urdu - Tariq Saeed/2/2-4.mp3","urdu/Urdu - Tariq Saeed/2/2Sound. by tarikh Said. .mp3"],"3":["urdu/Urdu - Tariq Saeed/3/3-1.mp3"],"4":["urdu/Urdu - Tariq Saeed/4/4-1.mp3","urdu/Urdu - Tariq Saeed/4/4-2.mp3"],"6":["urdu/Urdu - Tariq Saeed/6/6-1.mp3","urdu/Urdu - Tariq Saeed/6/6-2.mp3","urdu/Urdu - Tariq Saeed/6/6-3.mp3"],"noball":["urdu/Urdu - Tariq Saeed/noball/noball-1.mp3","urdu/Urdu - Tariq Saeed/noball/noball-2.mp3","urdu/Urdu - Tariq Saeed/noball/noball-3.mp3","urdu/Urdu - Tariq Saeed/noball/noball4.mp3"],"out":["urdu/Urdu - Tariq Saeed/out/out-1 (1).mp3","urdu/Urdu - Tariq Saeed/out/out-1.mp3","urdu/Urdu - Tariq Saeed/out/out-2 (1).mp3","urdu/Urdu - Tariq Saeed/out/out-2.mp3"]},"count":23},"telugu_venkat":{"label":"Telugu One - Venkatapathy Raju","lang":"telugu","events":{"0":["telgu/Telugu - Venkatapathy Raju/0/0-1.mp3"],"1":["telgu/Telugu - Venkatapathy Raju/1/1-1.mp3"],"2":["telgu/Telugu - Venkatapathy Raju/2/2-1.mp3"],"3":["telgu/Telugu - Venkatapathy Raju/3/3-1.mp3"],"4":["telgu/Telugu - Venkatapathy Raju/4/4-1.mp3","telgu/Telugu - Venkatapathy Raju/4/4-2.mp3","telgu/Telugu - Venkatapathy Raju/4/4-3.mp3"],"6":["telgu/Telugu - Venkatapathy Raju/6/6-1.mp3","telgu/Telugu - Venkatapathy Raju/6/6-2.mp3"],"noball":["telgu/Telugu - Venkatapathy Raju/noball/noball-1.mp3"],"out":["telgu/Telugu - Venkatapathy Raju/out/out-1.mp3","telgu/Telugu - Venkatapathy Raju/out/out-2.mp3"]},"count":12},"tamil_abhinav":{"label":"Tamil One - Abhinav Mukund","lang":"tamil","events":{"0":["tamil/Tamil - Abhinav Mukund/0/0-1.mp3","tamil/Tamil - Abhinav Mukund/0/0-2.mp3"],"1":["tamil/Tamil - Abhinav Mukund/1/1-1.mp3"],"2":["tamil/Tamil - Abhinav Mukund/2/2-1.mp3"],"3":["tamil/Tamil - Abhinav Mukund/3/3-1.mp3"],"4":["tamil/Tamil - Abhinav Mukund/4/4-1.mp3","tamil/Tamil - Abhinav Mukund/4/4-2.mp3"],"6":["tamil/Tamil - Abhinav Mukund/6/6-1.mp3"],"noball":["tamil/Tamil - Abhinav Mukund/noball/noball-1.mp3"],"out":["tamil/Tamil - Abhinav Mukund/out/out-1.mp3"]},"count":10},"kannada_vijay":{"label":"Kannada One - Vijay Bharadwaj","lang":"kannada","events":{"0":["Kannada/Kannada - Vijay Bharadwaj/0/0-1.mp3","Kannada/Kannada - Vijay Bharadwaj/0/0-2.mp3"],"1":["Kannada/Kannada - Vijay Bharadwaj/1/1-1.mp3"],"2":["Kannada/Kannada - Vijay Bharadwaj/2/2-1.mp3","Kannada/Kannada - Vijay Bharadwaj/2/2-2.mp3"],"3":["Kannada/Kannada - Vijay Bharadwaj/3/3-1.mp3"],"4":["Kannada/Kannada - Vijay Bharadwaj/4/4-1.mp3","Kannada/Kannada - Vijay Bharadwaj/4/4-2.mp3"],"6":["Kannada/Kannada - Vijay Bharadwaj/6/6-1.mp3","Kannada/Kannada - Vijay Bharadwaj/6/6-2.mp3","Kannada/Kannada - Vijay Bharadwaj/6/6-3.mp3","Kannada/Kannada - Vijay Bharadwaj/6/6-4.mp3","Kannada/Kannada - Vijay Bharadwaj/6/6-5.mp3","Kannada/Kannada - Vijay Bharadwaj/6/6-6.mp3","Kannada/Kannada - Vijay Bharadwaj/6/6-7.mp3"],"noball":["Kannada/Kannada - Vijay Bharadwaj/noball/noball-1.mp3","Kannada/Kannada - Vijay Bharadwaj/noball/noball-2.mp3"],"out":["Kannada/Kannada - Vijay Bharadwaj/out/out-1.mp3"]},"count":18},"bengali_deep":{"label":"Bengali One - Deep Dasgupta","lang":"bengali","events":{"0":["Bengali/Bengali - Deep Dasgupta/0/0-1.mp3"],"1":["Bengali/Bengali - Deep Dasgupta/1/1-1.mp3"],"2":["Bengali/Bengali - Deep Dasgupta/2/2-1.mp3"],"4":["Bengali/Bengali - Deep Dasgupta/4/4-1.mp3","Bengali/Bengali - Deep Dasgupta/4/4-2.mp3"],"6":["Bengali/Bengali - Deep Dasgupta/6/6-1.mp3","Bengali/Bengali - Deep Dasgupta/6/6-2.mp3","Bengali/Bengali - Deep Dasgupta/6/6-3.mp3"],"noball":["Bengali/Bengali - Deep Dasgupta/noball/noball-1.mp3"],"out":["Bengali/Bengali - Deep Dasgupta/out/Bold him. .mp3","Bengali/Bengali - Deep Dasgupta/out/Catch out sound.mp3","Bengali/Bengali - Deep Dasgupta/out/Catchout.mp3","Bengali/Bengali - Deep Dasgupta/out/Clean bold effect. .aac","Bengali/Bengali - Deep Dasgupta/out/Gone sound. .mp3","Bengali/Bengali - Deep Dasgupta/out/Out sound clip.aac","Bengali/Bengali - Deep Dasgupta/out/Quat behind .mp3","Bengali/Bengali - Deep Dasgupta/out/bold him2.mp3","Bengali/Bengali - Deep Dasgupta/out/bold him3.mp3","Bengali/Bengali - Deep Dasgupta/out/bowled. .mp3","Bengali/Bengali - Deep Dasgupta/out/catch out sound-2.mp3","Bengali/Bengali - Deep Dasgupta/out/out-1.mp3","Bengali/Bengali - Deep Dasgupta/out/wicked sound.mp3"]},"count":22}};
@@ -327,7 +435,10 @@ function loadLocal(uid){
 }
 function saveLocal(){
  if(!player.uid)return;
+ // The guest profile keeps its own key. It never writes the shared keys, so a
+ // signed-in profile on the same browser origin cannot be overwritten.
  localStorage.setItem("BCPU_PLAYER_V2_"+player.uid,JSON.stringify(player));
+ if(player.uid===GUEST_UID)return;
  localStorage.setItem("BCPU_PLAYER_V2",JSON.stringify(player));
  localStorage.setItem("blindCricketCurrentUser",player.uid);
 }
@@ -416,7 +527,7 @@ async function commitSmartSync(uid,cloud,proposed,generation=authLoadGeneration,
  if(auth.currentUser?.uid!==uid||authLoadGeneration!==generation||!saved.exists()||!backup.exists()||exactProfile(saved.data())!==exactProfile(replacement)||exactProfile(backup.data().profile)!==reviewed)throw Error("Automatic sync could not verify both profile and backup. Review copies before retrying.");
  return saved.data();
 }
-function cloudChanged(uid,data){return cloudBaseline?.uid!==uid||cloudBaseline.signature!==cloudSignature(data)}
+function cloudChanged(uid,data){return false} // Guest build: one device, one copy, so no competing version can exist.
 function safeMatchId(){return globalThis.crypto?.randomUUID?.()||"match-"+Date.now()+"-"+Math.random().toString(36).slice(2)}
 function syncSummary(p){return "Level "+(p.level||1)+", XP "+(p.xp||0)+", matches "+(p.matches||0)+", squad "+(p.squad?.length||0)+", team "+(p.teamName||"none")+", game money "+(p.balance||0)}
 function recoverySnapshotKey(uid){return "blindCricketRecovery_"+uid}
@@ -567,9 +678,8 @@ async function restoreChosenDeviceCopy(choiceId){
  finally{recoveryBusy=false;render()}
 }
 function showSyncStatus(){
- const u=auth.currentUser;if(!u||!player.uid||player.uid!==u.uid)return "";
- return '<div class="card" role="status"><h2>Cloud save status</h2><p>'+e(syncStatus||"Signed in. Use Check cloud save to compare this device and online data.")+'</p><button id="checkCloudSave" type="button">Check cloud save</button><button id="compareSync" type="button" class="secondary">Sync: compare copies</button>'+
- (recoveryChoices(u.uid).length?'<button id="reviewRecovery" type="button" class="secondary">Review saved data on this device</button>':'')+'</div>';
+ if(!player.uid)return "";
+ return '<div class="card" role="status"><h2>Guest mode</h2><p>No sign in needed. Your progress, wallet, squad and settings are saved in this browser only. Clearing the browser data, or Reset this guest profile in Settings, removes them.</p></div>';
 }
 function clearLocalSession(){
  // Do not erase saved game data on sign-out: it may be the only copy if cloud sync failed.
@@ -588,14 +698,9 @@ function checkpointCloudFailure(x){
  announce("Match is saved on this device. The online copy could not update; it will retry in the background.",true);
 }
 function uploadCheckpoint(){
- const checkpoint=player.matchCheckpoint,uid=auth.currentUser?.uid;
- if(!uid)return Promise.resolve();
- checkpointCloudDirty=false;checkpointLastCloudAt=Date.now();
- const generation=authLoadGeneration;
- matchSaveQueue=matchSaveQueue.catch(()=>{}).then(()=>{if(authLoadGeneration!==generation||auth.currentUser?.uid!==uid||player.uid!==uid)throw Error("Account changed. Checkpoint upload stopped.");return setDoc(doc(db,"players",uid),{matchCheckpoint:checkpoint},{merge:true})})
-  .then(()=>{checkpointFailureNotified=false;clearCloudFailure(uid)})
-  .catch(x=>{saveCloudFailure(uid,"Match saved on this device, but the online checkpoint did not update ("+(x.code||x.message||"unknown-error")+").");checkpointCloudFailure(x)});
- return matchSaveQueue;
+ // Device save only: the checkpoint already went into the browser copy with saveLocal(),
+ // and there is no server copy in this build.
+ return Promise.resolve();
 }
 function saveMatchCheckpoint(clear=false,force=false){
  if(SIM_QUIET)return;
@@ -875,7 +980,7 @@ function syncBgm(){
 function packLabel(id){return(MANIFEST[id]&&MANIFEST[id].label)||id}
 
 /* ==================================================================
-   Firebase sync (25 SECURITY / 6 FIRESTORE LOADING)
+   Cloud sync (25 SECURITY / 6 STORAGE LOADING)
    ================================================================== */
 function sanitizeForCloud(p){let{password,...rest}=p;return rest}
 function publicProfile(p,uid){return {uid,name:String(p.name||"Player").slice(0,80),level:Number(p.level)||1,matches:Number(p.matches)||0,wins:Number(p.wins)||0,runs:Number(p.runs)||0,wickets:Number(p.wickets)||0,updatedAt:Date.now()}}
@@ -898,142 +1003,67 @@ function writePublicRows(tx,uid,data){
 }
 function rememberEconomy(uid,data){lastEconomySync={uid,balance:Number(data.balance)||0,inventory:JSON.parse(JSON.stringify(data.inventory||{}))}}
 async function pushCloud(){
- saveLocal();
- if(!canChangeProfile()){err="Save paused until your Google account and profile finish loading. Device data is preserved.";announce(err,true);return false}
- const uid=auth.currentUser.uid,generation=authLoadGeneration,queuedCopy=JSON.parse(JSON.stringify(sanitizeForCloud(player)));
- const job=profileWriteQueue.catch(()=>{}).then(async()=>{
-  if(authLoadGeneration!==generation||auth.currentUser?.uid!==uid||player.uid!==uid)throw Error("Account changed. Full save stopped.");
-  const ref=doc(db,"players",uid),snapshot=JSON.parse(JSON.stringify(sanitizeForCloud(player)));
+ // Guest build: "cloud save" is the browser save. It cannot fail and it never
+ // reports a network error, so no screen shows a save failure to a guest.
+ if(!canChangeProfile()){err="Save paused until the guest profile is ready. Device data is kept.";return false}
+ try{
+  saveLocal();
+  const uid=auth.currentUser.uid;
+  const snapshot=JSON.parse(JSON.stringify(sanitizeForCloud(player)));
   if(!snapshot.createdAt)snapshot.createdAt=Date.now();
-  const baseline=lastEconomySync.uid===uid?JSON.parse(JSON.stringify(lastEconomySync)):null;
-  let committedSignature=null;
-  await runTransaction(db,async tx=>{
-   const snap=await tx.get(ref),live=snap.exists()?snap.data():null;
-   const teamWrites=await prepareTeamWrites(tx,uid,snapshot,live);
-   if(authLoadGeneration!==generation||auth.currentUser?.uid!==uid||player.uid!==uid)throw Error("Account changed during save.");
-   if(!live){delete snapshot.matchCheckpoint;if(cloudChanged(uid,null))throw Error("Cloud profile changed since it was loaded. Device copy kept.");const written={...snapshot,updatedAt:Date.now()};committedSignature=cloudSignature(written);tx.set(ref,written);writePublicRows(tx,uid,written);writeTeamProjections(tx,teamWrites);return}
-   if(!baseline)throw Error("Refresh your profile before saving economy changes.");
-   if(cloudChanged(uid,live))throw Error("The cloud profile changed on another device or in another action. Full save stopped; device copy kept. Compare saves before choosing which progress to use.");
-   const balanceDelta=(Number(snapshot.balance)||0)-baseline.balance;
-   if(balanceDelta<0&&(Number(live.balance)||0)<-balanceDelta)throw Error("Not enough ₹ after a recent transaction. Refresh your profile.");
-   const inventory={...(live.inventory||{})};
-   const ids=new Set([...Object.keys(baseline.inventory),...Object.keys(snapshot.inventory||{})]);
-   for(const id of ids){
-    const was=baseline.inventory[id],want=snapshot.inventory?.[id],now=inventory[id];
-    if(JSON.stringify(was)===JSON.stringify(want))continue;
-    if(JSON.stringify(was)!==JSON.stringify(now))throw Error("An item changed on another device. Refresh your profile before saving.");
-    if(want)inventory[id]=want;else delete inventory[id];
-   }
-   delete snapshot.lastTradeId;
-   delete snapshot.matchCheckpoint;
-   const written={...snapshot,balance:(Number(live.balance)||0)+balanceDelta,inventory,updatedAt:Date.now()};
-   committedSignature=cloudSignature({...live,...written});
-   tx.update(ref,written);
-   writePublicRows(tx,uid,written);writeTeamProjections(tx,teamWrites);
-  });
-  const fresh=await getDocFromServer(ref);
-  if(!fresh.exists()||authLoadGeneration!==generation||auth.currentUser?.uid!==uid||player.uid!==uid)throw Error("Save readback missing or account changed. Check cloud before retrying.");
-  {
-   if(cloudSignature(fresh.data())!==committedSignature)throw Error("Cloud changed immediately after this save. Device copy kept; compare before saving again.");
-   recordCloudBaseline(uid,fresh.data());
-   const unchanged=player.balance===snapshot.balance&&JSON.stringify(player.inventory||{})===JSON.stringify(snapshot.inventory||{});
-   if(fresh.data().lastTradeId!==undefined)player.lastTradeId=fresh.data().lastTradeId;
-   if(unchanged){player.balance=fresh.data().balance;player.inventory=fresh.data().inventory||{};rememberEconomy(uid,fresh.data());saveLocal()}
-   else{ // A later local change is pending. Do not discard it or double-count it.
-    rememberEconomy(uid,{balance:(Number(snapshot.balance)||0)+((Number(fresh.data().balance)||0)-(Number(snapshot.balance)||0)),inventory:snapshot.inventory||{}});
-   }
-  }
- });
- profileWriteQueue=job;
- try{await job;
-  const divergentRecovery=unresolvedRecovery(uid);
-  if(!divergentRecovery)clearCloudFailure(uid);
-  syncStatus=divergentRecovery?"Current profile saved online, but a different saved phone copy still needs review. Do not clear browser data.":"Cloud save complete for this Google account.";err="";return true}
- catch(x){const device=player.uid===uid?player:queuedCopy;keepRecoveryCopy(device,null);try{localStorage.setItem(recoverySnapshotKey(uid)+"_latestConflict",JSON.stringify(device))}catch(e){console.warn("Could not save latest conflict copy",e)}err="Cloud save failed ("+(x.code||x.message||"unknown-error")+"). Your changes are saved on this device only.";syncStatus=err;saveCloudFailure(uid,err);console.error("cloud sync failed",x);announce(err,true);render();return false}
+  const written={...snapshot,updatedAt:Date.now()};
+  guestStoreSet("players/"+uid,written);
+  recordCloudBaseline(uid,written);
+  rememberEconomy(uid,written);
+  syncStatus="Saved in this browser (guest mode). Nothing is sent to a server.";
+  err="";
+  return true;
+ }catch(x){err="Could not save in this browser ("+(x.message||"storage full or blocked")+").";announce(err,true);return false}
 }
-async function loadForUser(u){
+function loadGuest(){
+ // One entry point, no gate: the page opens straight into the game.
  stopDashboard();stopCommentary();stopResultSound();
- const generation=++authLoadGeneration,current=()=>authLoadGeneration===generation&&auth.currentUser?.uid===u.uid;
- if(!current())return;
- profileReady=false;cloudBaseline=null;try{
-  let snap=await getDocFromServer(doc(db,"players",u.uid));
-  if(!current())return;
-  if(snap.exists()){
-   let cloud=snap.data();
-   let local=loadLocal(u.uid),syncBase=null,autoResolved=false;
-   try{syncBase=JSON.parse(localStorage.getItem("blindCricketSyncBase_"+u.uid)||"null")}catch{}
-   const pendingCopies=recoveryChoices(u.uid).filter(c=>{let resolved={};try{resolved=JSON.parse(localStorage.getItem("blindCricketRecoveryResolved_"+u.uid)||"{}")}catch{}return resolved[c.id]!==c.raw});
-   const unknownPending=pendingCopies.some(c=>cloudSignature(sanitizeForCloud(c.data))!==cloudSignature(sanitizeForCloud(local))&&cloudSignature(sanitizeForCloud(c.data))!==cloudSignature(cloud));
-   const plan=unknownPending?{kind:"conflict",reason:"An unresolved saved phone copy also needs review."}:smartSyncPlan(syncBase,sanitizeForCloud(local),cloud);
-   if(local.uid===u.uid&&meaningfulProgress(local)&&plan.kind!=="conflict"){
-    keepRecoveryCopy(local,cloud);
-    if(plan.kind==="local"||plan.kind==="merge"){
-     try{cloud=await commitSmartSync(u.uid,cloud,plan.data,generation,exactProfile(local));if(!current())return;if(exactProfile(loadLocal(u.uid))!==exactProfile(local))throw Error("Phone copy changed during sync readback. Review both copies.");autoResolved=true}
-     catch(x){if(!current())return;local=loadLocal(u.uid);saveCloudFailure(u.uid,"Automatic sync stopped: "+(x.code||x.message)+". Review phone and cloud copies.")}
-    }else autoResolved=true;
-   }
-   if(autoResolved){resolveRecoveryCopies(u.uid);clearCloudFailure(u.uid)}
-   let checkpoint=local.uid===u.uid&&local.matchCheckpoint&&(!cloud.matchCheckpoint||local.matchCheckpoint.savedAt>cloud.matchCheckpoint.savedAt)?local.matchCheckpoint:cloud.matchCheckpoint||null;
-   if(checkpoint?.state?.match&&((cloud.history||[]).some(h=>h.id===checkpoint.state.match.id)||(cloud.completedMatchIds||[]).includes(checkpoint.state.match.id)))checkpoint={savedAt:Date.now(),state:null};
-   if(!autoResolved&&local.uid===u.uid&&meaningfulProgress(local)&&cloudSignature(sanitizeForCloud(local))!==cloudSignature(cloud)){
-    keepRecoveryCopy(local,cloud);
-    const key=recoverySnapshotKey(u.uid)+"_latestConflict",raw=JSON.stringify(local),previous=localStorage.getItem(key);
-    if(previous&&previous!==raw){const archive="blindCricketConflictArchive_"+u.uid+"_"+Date.now();try{localStorage.setItem(archive,previous)}catch(x){console.warn("Could not archive prior phone copy",x)}}
-    try{localStorage.setItem(key,raw)}catch(x){console.warn("Could not preserve latest phone copy",x)}
-   }
-   const src=cloud; // Authoritative across devices; never silently select stale local state.
-   player={...freshProfile(),...src,sharePublicProfile:src.sharePublicProfile===true,shareWealth:src.shareWealth===true,lifeAssets:Array.isArray(src.lifeAssets)?src.lifeAssets:[],lifeLedger:Array.isArray(src.lifeLedger)?src.lifeLedger:[],individualRecords:src.individualRecords||{},matchCheckpoint:checkpoint,uid:u.uid,email:u.email||src.email||"",photoURL:u.photoURL||src.photoURL||"",name:src.name||u.displayName||"Player",settings:{...DEFAULT_SETTINGS,...(src.settings||{})},inventory:cloud.inventory||{},balance:cloud.balance??src.balance,formatWins:src.formatWins||{},history:src.history||[],achievements:src.achievements||[],savedPlayers:Array.isArray(src.savedPlayers)?src.savedPlayers:[],friendScores:src.friendScores||{}};
-   syncStatus=(savedCloudFailure(u.uid)?savedCloudFailure(u.uid)+" ":"")+(autoResolved?(plan.kind==="merge"?"Verified new match records were merged once and saved online. Money and squads were not added together.":plan.kind==="local"?"Verified phone progress was saved online. A backup of the previous cloud copy is kept.":"Verified online profile loaded. Saved recovery copies are kept as reviewed backups."):recoveryChoices(u.uid).length?"Cloud data loaded. A saved device copy is available for review; automatic sync is paused.":"Cloud data loaded for this Google account.");
-   if(plan.kind==="conflict")syncStatus="Automatic sync paused: "+plan.reason+" "+syncStatus;
-   recordCloudBaseline(u.uid,cloud);rememberEconomy(u.uid,cloud);saveLocal();
-   squadDraft=Array.isArray(player.squad)?player.squad:[];
-   // A player who has never agreed to the notice sees it once before playing.
-   privacyReturnPage="home";
-   page=unresolvedRecovery(u.uid)?"recovery":(consentCurrent()?"home":"privacy");
-   if(page==="recovery")announce("Phone and cloud copies need review. Nothing was overwritten. Choose a saved phone copy or keep the verified cloud copy.",true);
-   if(page==="privacy")announce("Privacy notice. Read it and agree, or choose Not now.",true);
-  }else{
-   let local=loadLocal(u.uid);
-   if(local.uid===u.uid&&meaningfulProgress(local))keepRecoveryCopy(local,null);
-   player={...freshProfile(),sharePublicProfile:false,shareWealth:false,matchCheckpoint:local.uid===u.uid?local.matchCheckpoint:null,uid:u.uid,email:u.email||"",photoURL:u.photoURL||"",name:u.displayName||"Player",createdAt:Date.now()};
-   syncStatus=(savedCloudFailure(u.uid)?savedCloudFailure(u.uid)+" ":"")+(recoveryChoices(u.uid).length?"No online profile found. Your saved device copy is preserved for review. Do not log out or clear site data until you have uploaded it.":"No online profile found. Complete onboarding to create one.");
-   recordCloudBaseline(u.uid,null);rememberEconomy(u.uid,player);saveLocal();
-   squadDraft=Array.isArray(player.squad)?player.squad:[];
-   privacyReturnPage=localStorage.getItem(recoverySnapshotKey(u.uid))?"home":"onboarding";
-   page=privacyReturnPage==="home"?"home":"privacy";
-   if(page==="privacy")announce("Privacy notice. Read it and agree to continue.",true);
-  }
-  profileReady=true;
- }catch(x){
-  if(!current())return;
-  err="Could not load your profile ("+(x.code||"unknown-error")+"). Check Firebase access or your connection.";
-  console.error("profile load failed",x);
-  profileReady=false;booting=false;finishSignInWait();page="loadError";announce(err,true);render();return;
- }
- if(!current())return;
- watchIncomingChallenges(u.uid);
+ const uid=GUEST_UID;
+ const saved=loadLocal(uid);
+ const firstRun=!saved.name||saved.name==="Player";
+ player={...freshProfile(),...saved,uid,email:"",photoURL:"",
+  name:firstRun?"Guest Player":saved.name,
+  settings:{...DEFAULT_SETTINGS,...(saved.settings||{})},
+  inventory:saved.inventory||{},formatWins:saved.formatWins||{},history:saved.history||[],
+  achievements:saved.achievements||[],savedPlayers:Array.isArray(saved.savedPlayers)?saved.savedPlayers:[],
+  friendScores:saved.friendScores||{}};
+ // No data leaves the browser, so the guest notice replaces the DPDP consent step.
+ if(!consentCurrent())player.consent={version:PRIVACY_VERSION,at:Date.now()};
+ squadDraft=Array.isArray(player.squad)?player.squad:[];
+ const seed=JSON.parse(JSON.stringify(sanitizeForCloud(player)));
+ if(!seed.createdAt)seed.createdAt=Date.now();
+ guestStoreSet("players/"+uid,seed);
+ recordCloudBaseline(uid,seed);
+ rememberEconomy(uid,seed);
+ saveLocal();
+ profileReady=true;booting=false;finishSignInWait();
+ lastLoadedAuthUid=uid;
  match=null;pendingFriendId=null;
  adminRecords=[];adminLastDoc=null;adminAllLoaded=false;adminSelectedUid=null;adminError="";
  feedbackRows=[];feedbackLastDoc=null;feedbackAllLoaded=false;feedbackAdminError="";feedbackError="";
- booting=false;finishSignInWait();
- claimDailyLogin(u.uid);setTimeout(async()=>{if(profileReady&&auth.currentUser?.uid===u.uid){
-  if(!recoveryBusy && !savedCloudFailure(u.uid) &&
-     !unresolvedRecovery(u.uid)) {
-   await settleLifeMonth();
-  }
-  autoCollectGifts();
- }},1500);
- if(lastLoadedAuthUid!==u.uid){lastLoadedAuthUid=u.uid;announce("Google sign-in successful. Welcome back, "+(player.name||"Player")+".",false);setTimeout(()=>{let live=document.getElementById("live-gentle");if(live?.textContent.startsWith("Google sign-in successful."))live.textContent=""},3500)}
+ syncStatus="Guest mode: your progress is saved in this browser only.";
+ page="home";msg="";err="";
  render();
+ announce(firstRun?"Guest mode. No sign in needed. You are playing as Guest Player. Your progress is saved in this browser only.":"Guest mode. Your progress is saved in this browser only.",true);
+ claimDailyLogin(uid);
+ setTimeout(()=>{if(profileReady&&auth.currentUser?.uid===uid){settleLifeMonth();autoCollectGifts()}},1500);
+}
+function startGuest(){
+ try{loadGuest()}
+ catch(x){
+  console.error("guest start failed",x);
+  booting=false;profileReady=false;
+  msg="The game could not finish starting in this browser ("+(x?.message||"unknown error")+").";
+  page="home";render();announce(msg,true);
+ }
 }
 function friendlyAuthError(x){
- let code=x&&x.code||"";
- if(code==="auth/unauthorized-domain")return "Add choudharyshyam5-ctrl.github.io in Firebase Authorized Domains. Go to Firebase Console → Authentication → Settings → Authorized domains.";
- if(code==="auth/popup-closed-by-user"||code==="auth/cancelled-popup-request")return "Sign-in was cancelled.";
- if(code==="auth/network-request-failed")return "Network error. Check your connection and try again.";
- if(code==="auth/too-many-requests")return "Too many attempts. Please wait a moment and try again.";
- if(code==="permission-denied")return "Could not reach your saved profile due to a permissions error.";
- return "Could not sign you in. Please try again.";
+ return "Sign-in is not part of this guest build.";
 }
 let isOffline=!navigator.onLine;
 window.addEventListener("offline",()=>{isOffline=true;msg="You are offline. Your game will be saved on this device. Will sync when online.";render()});
@@ -1041,69 +1071,33 @@ let exitSyncBusy=false;
 function saveBeforeBackground(){
  if(!canChangeProfile())return;
  try{saveLocal()}catch(x){console.warn("Device save unavailable",x);return}
- if(!navigator.onLine||exitSyncBusy)return;
- exitSyncBusy=true;
- // Browsers may stop this promise when suspending or closing a tab. Local data is already kept.
- Promise.all([profileWriteQueue.catch(()=>{}),matchSaveQueue.catch(()=>{})]).then(()=>canChangeProfile()?pushCloud():false).catch(x=>console.warn("Background sync stopped",x)).finally(()=>{exitSyncBusy=false});
 }
 window.addEventListener("pagehide",saveBeforeBackground);
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")saveBeforeBackground()});
-window.addEventListener("online",()=>{isOffline=false;if(canChangeProfile()){saveBeforeBackground();checkCloudSave()}else render()});
+window.addEventListener("online",()=>{isOffline=false;if(canChangeProfile())saveBeforeBackground();render()});
 
-/* ---- Boot sequence: observe Firebase Auth without waiting on redirect storage ---- */
-// GitHub Pages and the Firebase auth helper are different origins. Popup sign-in
-// avoids redirect's third-party storage dependency; local persistence is the
-// Firebase web default. Register the auth listener immediately.
-onAuthStateChanged(auth,u=>{
- authLoadGeneration++;
- if(u){
-  logoutNotice="";
-  if(lastLoadedAuthUid===u.uid&&!booting)return;
-  booting=true;render();loadForUser(u);
- }else{
-  stopDashboard();stopCommentary();stopResultSound();stopIncomingChallenges();lastLoadedAuthUid=null;profileReady=false;booting=false;finishSignInWait();
-  if(player.uid)clearLocalSession();
-  player={...freshProfile(),settings:{...DEFAULT_SETTINGS}};
-  page="login";if(!logoutBusy)render();
- }
-},x=>{
- profileReady=false;booting=false;finishSignInWait();
- const detail=String(x?.message||"No details returned by Firebase").slice(0,180).replace(/https?:\/\/\S+/g,"[link omitted]");
- err="Google session could not be restored ("+(x?.code||"auth-state-error")+"). "+detail+". Your saved device data has not been erased. Try Chrome and retry.";
- console.error("auth state restore",x);page=auth.currentUser?"loadError":"login";announce(err,true);render();
-});
+/* ---- Boot: no auth listener, no redirect storage, no session to restore ----
+   The guest session is created once, at the end of this file, by startGuest(). */
 
 // The day is in India time so all players share the same daily challenge.
 function gameDay(d=new Date()){return new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(d)}
 function dayBefore(day){const [y,m,d]=day.split("-").map(Number);return new Date(Date.UTC(y,m-1,d-1)).toISOString().slice(0,10)}
 function dailyTarget(day){const n=Number(day.replace(/-/g,""));return 12+(n%4)*2+Math.min(27,Math.max(0,(Number(player?.level)||1)-1)*3)} // In-game target grows 3 runs per career level, capped at +27.
 async function claimDailyLogin(uid){
- if(dailyClaimBusy||!canChangeProfile()||auth.currentUser?.uid!==uid||player.loginReward?.day===gameDay())return;
- dailyClaimBusy=true;const generation=authLoadGeneration;
- const dailyJob=profileWriteQueue.catch(()=>{}).then(async()=>{
-  const today=gameDay();try{
-   if(authLoadGeneration!==generation||auth.currentUser?.uid!==uid||player.uid!==uid)throw Error("Account changed before reward.");
-   const ref=doc(db,"players",uid);let expected=null;
-   const result=await runTransaction(db,async tx=>{
-    const snap=await tx.get(ref);if(!snap.exists())return null;
-    const live=snap.data();if(cloudChanged(uid,live))throw Error("Cloud changed before daily reward. Compare copies first.");
-    if(authLoadGeneration!==generation||auth.currentUser?.uid!==uid)throw Error("Account changed during reward.");
-    const prior=live.loginReward||{};
-    if(prior.day===today){expected=cloudSignature(live);return {already:true}}
-    const streak=prior.day===dayBefore(today)?Math.min(7,(Number(prior.streak)||0)+1):1,bonus=50+10*(streak-1);
-    const update={loginReward:{day:today,streak},balance:(Number(live.balance)||0)+bonus};
-    expected=cloudSignature({...live,...update});tx.update(ref,update);return {streak,bonus};
-   });
-   if(!result)return;
-   const saved=await getDocFromServer(ref);
-   if(!saved.exists()||authLoadGeneration!==generation||auth.currentUser?.uid!==uid||player.uid!==uid||cloudSignature(saved.data())!==expected)throw Error("Could not verify the exact daily reward profile. Compare copies first.");
-   // Add only this reward; keep money earned locally before or during the readback.
-   player.balance=(Number(player.balance)||0)+(result.bonus||0);player.loginReward=saved.data().loginReward;
-   recordCloudBaseline(uid,saved.data());rememberEconomy(uid,saved.data());saveLocal();
-   if(!result.already)announce("Daily login: "+money(result.bonus)+" game money. Streak "+result.streak+" days.",true);render();
-  }catch(x){console.warn("daily login reward",x);saveCloudFailure(uid,"Daily login reward not verified. Compare copies before another save.");if(auth.currentUser?.uid===uid){syncStatus="Daily login reward could not be verified ("+(x.code||x.message||"network-error")+"). Compare cloud and phone copies before another save.";announce(syncStatus,true);render()}}
- });
- profileWriteQueue=dailyJob;try{await dailyJob}finally{dailyClaimBusy=false}
+ if(dailyClaimBusy||!canChangeProfile()||player.uid!==uid||player.loginReward?.day===gameDay())return;
+ dailyClaimBusy=true;
+ try{
+  const today=gameDay(),prior=player.loginReward||{};
+  if(prior.day===today)return;
+  const streak=prior.day===dayBefore(today)?Math.min(7,(Number(prior.streak)||0)+1):1;
+  const bonus=50+10*(streak-1);
+  player.loginReward={day:today,streak};
+  player.balance=(Number(player.balance)||0)+bonus;
+  saveLocal();pushCloud();
+  announce("Daily login: "+money(bonus)+" game money. Streak "+streak+" days.",true);
+  render();
+ }catch(x){console.warn("daily login reward",x)}
+ finally{dailyClaimBusy=false}
 }
 async function loadLeaderboard(force=false){const today=gameDay();if(!force&&leaderboardLoadedDay===today){render();return}
  try{const snap=await getDocs(query(collection(db,"leaderboard"),orderBy("wins","desc"),limit(10)));leaderboardRows=snap.docs.map(d=>d.data());leaderboardLoadedDay=today;leaderboardError=""}
@@ -1170,12 +1164,9 @@ function watchIncomingChallenges(uid){
  },x=>{notificationError="Could not watch new challenges ("+(x.code||"network-error")+"). Open Friend challenges and press Refresh.";if(page==="notifications")render()});
 }
 function notificationScreen(){
- const uid=auth.currentUser?.uid,received=incomingNotifications.filter(c=>c.toUid===uid&&c.toScore==null),replies=ownFeedbackRows.filter(r=>r.uid===uid&&r.replyText);
- return topBar()+'<div class="screen"><h1>Notifications</h1><p>Updates, gifts, sales and challenges for your signed-in account. Updates appear while this game page is open.</p>'+batchNotificationPanels()
- +(notificationError?'<p role="alert">'+e(notificationError)+'</p>':'')
- +(received.length?'<p role="status">New notification: '+received.length+' pending challenge'+(received.length===1?'':'s')+'.</p><ul>'+received.map(c=>'<li class="card">'+e(c.fromName||"Player")+' ne challenge diya hai. <button type="button" data-open-challenge="'+e(c.id)+'">Open challenge</button></li>').join('')+'</ul>':'')
- +(replies.length?'<h2>Feedback replies</h2><ul>'+replies.map(r=>'<li class="card"><strong>Admin replied to your feedback</strong><p>Your message: '+e(r.text)+'</p><p>Reply: '+e(r.replyText)+'</p>'+(localStorage.getItem(seenReplyKey(uid,r.id))?'':'<button type="button" data-read-reply="'+e(r.id)+'">Mark as read</button>')+'</li>').join('')+'</ul>':'')
- +(!received.length&&!replies.length&&!announcementRows.length&&!itemNotificationRows.length?'<p class="muted">No challenge or feedback notifications.</p>':'')+'</div>';
+ return topBar()+'<div class="screen"><h1>Notifications</h1>'
+ +'<div class="card" role="status"><h2>'+e(GUEST_FEATURE_MSG)+'</h2><p>Admin updates, gifts, sale offers and friend challenges all arrive through an account. In guest mode there is nothing to fetch and nothing is lost.</p></div>'
+ +'<button class="secondary" data-p="home">Back to home</button></div>';
 }
 async function submitFeedback(ev){
  ev.preventDefault();if(feedbackSubmitting)return;
@@ -1194,7 +1185,7 @@ async function loadFeedbackBatch(){
   const snap=await getDocs(query(collection(db,"feedback"),...constraints));
   if(!isAdmin()){feedbackRows=[];feedbackLastDoc=null;return}
   feedbackRows.push(...snap.docs.map(d=>({id:d.id,data:d.data()})));if(snap.docs.length)feedbackLastDoc=snap.docs[snap.docs.length-1];feedbackAllLoaded=snap.docs.length<100;
- }catch(x){feedbackAdminError="Could not read feedback ("+(x.code||"network-error")+"). Check Firebase Rules and your admin sign-in."}
+ }catch(x){feedbackAdminError="Could not read feedback ("+(x.code||"network-error")+")."}
  finally{feedbackLoading=false;if(page==="admin")render()}
 }
 async function replyToFeedback(id){
@@ -1221,8 +1212,16 @@ function downloadFeedbackData(){
  const blob=new Blob(["\ufeff",lines.join("\r\n")+"\r\n"],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download="blind-cricket-feedback-"+(feedbackAllLoaded?"full":"partial")+".csv";document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
  announce((feedbackAllLoaded?"Full":"Partial")+" feedback CSV downloading: "+feedbackRows.length+" messages.",true);
 }
-function leaderboardScreen(){return topBar()+nav()+'<div class="screen"><h1>Top 10 leaderboard</h1><p>Only players who opted in appear. Ranked by match wins. Loads at most once a day per open app, or when you press Refresh.</p><label><input id="shareLeaderboard" type="checkbox" '+(player.shareLeaderboard?'checked':'')+'> Share my name, wins, runs and level on the leaderboard</label><button id="saveLeaderboard">Save leaderboard choice</button><button id="refreshLeaderboard" class="secondary">Refresh top 10</button>'+(leaderboardError?'<p role="alert">'+e(leaderboardError)+'</p>':'')+'<ol>'+leaderboardRows.map(p=>'<li>'+e(p.name)+' - '+(p.wins||0)+' wins; '+(p.runs||0)+' runs; Level '+(p.level||1)+'</li>').join('')+'</ol><h2>Richest cricketers (virtual game money)</h2><p>Separate opt-in to share your name, net worth, house count, hotel count and business count. Your old leaderboard choice does not enable it.</p><label><input id="shareWealth" type="checkbox" '+(player.shareWealth?'checked':'')+'> Share virtual wealth</label><button id="saveWealth" type="button">Save wealth sharing choice</button><button id="refreshWealth" type="button">Refresh richest</button>'+(wealthError?'<p role="alert">'+e(wealthError)+'</p>':'')+'<ol>'+wealthRows.map(p=>'<li>'+e(p.name)+' - '+money(p.netWorth||0)+' net worth, '+(p.houses||0)+' houses, '+(p.hotels||0)+' hotels, '+(p.businesses||0)+' businesses</li>').join('')+'</ol></div>'}
-function friendsScreen(){return topBar()+nav()+'<div class="screen"><h1>Friend challenges</h1><p>Both players face a 30-run target in a 3-over match versus computer. One attempt each, no entry fee or wallet transfer. Higher batting score wins; equal scores are tied. Refresh to see new challenges.</p><label>Saved player<select id="friendUid"><option value="">Choose a saved player</option>'+savedPlayerOptions()+'</select></label><button id="sendFriendChallenge">Send challenge</button><button id="refreshFriends" class="secondary">Refresh challenges</button>'+(challengeError?'<p role="alert">'+e(challengeError)+'</p>':'')+'<ul>'+challengeRows.map(c=>{let uid=auth.currentUser?.uid,own=uid===c.fromUid?c.fromScore:c.toScore,other=uid===c.fromUid?c.toScore:c.fromScore,peer=uid===c.fromUid?c.toName:c.fromName,done=own!=null&&other!=null;return '<li class="card">Against '+e(peer)+'; target '+c.target+' in '+c.overs+' overs. Your score '+(own==null?'pending':own)+'. Their score '+(other==null?'pending':other)+'. '+(done?(own===other?'Tie.':own>other?'You won.':'They won.'):'')+(own==null?'<button data-friend-play="'+e(c.id)+'">Play my attempt</button>':'')+'</li>'}).join('')+'</ul></div>'}
+function leaderboardScreen(){
+ return topBar()+nav()+'<div class="screen"><h1>Top 10 leaderboard</h1>'
+ +'<div class="card" role="status"><h2>'+e(GUEST_FEATURE_MSG)+'</h2><p>The leaderboard, the richest list and the sharing choices show other players, so they need a signed-in account. Your own career totals are on the Profile page.</p></div>'
+ +'<div class="row"><button data-p="profile">Open my profile</button><button class="secondary" data-p="home">Home</button></div></div>';
+}
+function friendsScreen(){
+ return topBar()+nav()+'<div class="screen"><h1>Friend challenges</h1>'
+ +'<div class="card" role="status"><h2>'+e(GUEST_FEATURE_MSG)+'</h2><p>A friend challenge sends a score to another player, so it needs an account for both of you.</p></div>'
+ +'<div class="row"><button data-p="matchSetup">Play a normal match instead</button><button class="secondary" data-p="home">Home</button></div></div>';
+}
 function downloadMatchSummary(){if(!match?.done)return;const r=match.rewardBreakdown||{};const lines=["Blind Cricket scorecard",new Date().toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}),"Result: "+match.result,"Format: "+matchSetupState.format,"Runs: "+(r.pRuns||0),"Wickets: "+(r.pWkts||0),"Sixes: "+(match.playerBatSixes||0),"Reward: "+money(r.reward||0),"Format salary: "+money(r.matchSalary||0),"Daily challenge bonus: "+money(r.dailyBonus||0),"Achievements: "+(r.newAchievements||[]).map(a=>a.name+" (+₹100)").join(", "),"","If you want to play this game:","https://choudharyshyam5-ctrl.github.io/Blind_cricket/"];
  if(isTeamMode(matchSetupState.mode))lines.push("",...teamScoreLines());else lines.push("","This format uses aggregate player stats; individual XI scorecard is available in Team Vs Team mode.");
  const blob=new Blob([lines.join("\n")+"\n"],{type:"text/plain;charset=utf-8"}),url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download="blind-cricket-scorecard.txt";document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);announce("Scorecard download started.",true);
@@ -1973,17 +1972,25 @@ function dashboardTeamCard(l,own=false){
  (own?'<button type="button" data-team-share="'+e(l.teamId)+'" data-on="'+(!l.sharingEnabled)+'" '+(dashboardBusy?'disabled':'')+'>'+ (l.sharingEnabled?'Turn sharing off for ':'Share stats for ')+e(l.name)+'</button>':'')+'<h3>Individual player stats</h3><p>Recorded team matches only, including labelled quits. Older private career figures are not team totals.</p>'+(!own&&(!dashboardPlayerRows[l.teamId]||dashboardPlayerRows[l.teamId].filter(r=>r.revision===l.updatedAt).length!==l.playerCount)?'<p role="status">Player stats loading or unavailable.</p>':rows.length?'<ul>'+rows.map(r=>'<li><strong>'+e(r.name)+'</strong>: '+r.matches+' matches, '+r.runs+' runs, '+r.wickets+' wickets, '+r.balls+' balls faced, '+r.ballsBowled+' balls bowled, '+r.runsConceded+' runs conceded, '+r.fours+' fours, '+r.sixes+' sixes, '+r.motm+' Player of the Match awards.</li>').join('')+'</ul>':'<p>No new team match recorded yet. Players appear after the first recorded match.</p>')+'</section>';
 }
 function dashboardScreen(){
- let baseline=null;try{baseline=JSON.parse(localStorage.getItem("blindCricketSyncBase_"+player.uid)||"null")}catch{}
- const pending=exactProfile(player.teamProgressById||{})!==exactProfile(baseline?.teamProgressById||{});
- const own=Object.values(!pending&&dashboardOwnedRows?dashboardOwnedRows:player.teamProgressById||{}).filter(l=>l.ownerUid===player.uid),follows=player.followedTeams||[];
- return topBar()+'<div class="screen"><h1>Coach / Owner Dashboard</h1><p>Follow up to 20 teams by Team ID. Only stats explicitly shared by the owner are readable. Live updates are shown while this page is open and online.</p><p role="status">'+e(dashboardStatus)+'</p><h2>Your teams</h2><p role="status">'+e(pending?"Local team changes are pending or awaiting verification.":dashboardOwnStatus)+'</p>'+(!own.length?'<p>No team-scoped dashboard history yet.</p>':'')+(player.teamId&&!player.teamProgressById?.[player.teamId]?'<button type="button" id="enableTeamDashboard" '+(dashboardBusy?'disabled':'')+'>Enable dashboard for your team '+e(player.teamName||player.teamId)+'</button>':'')+own.map(l=>dashboardTeamCard(l,true)).join('')+'<h2>Follow a shared team</h2><form id="followTeamForm"><label>Team ID<input id="dashboardTeamId" maxlength="80" value="'+e(dashboardIdDraft)+'" placeholder="TEAM-ABC-1234" required></label><button type="submit" '+(dashboardBusy?'disabled':'')+'>Look up and follow shared team</button></form><h2>Followed teams</h2>'+(!follows.length?'<p>No followed teams.</p>':'')+follows.map(id=>'<section><button type="button" data-unfollow-team="'+e(id)+'" aria-label="Stop following team '+e(id)+'" '+(dashboardBusy?'disabled':'')+'>Stop following '+e(id)+'</button>'+(dashboardRows[id]?dashboardTeamCard({...dashboardRows[id],players:dashboardPlayerRows[id]?.filter(r=>r.revision===dashboardRows[id].updatedAt).length===dashboardRows[id].playerCount?dashboardPlayerRows[id].filter(r=>r.revision===dashboardRows[id].updatedAt):[]}):'<p role="status">'+e(id)+': '+e(dashboardErrors[id]||"Loading shared team...")+'</p>')+'</section>').join('')+'<p>Your older XI Records remain private, career-wide records, not a reconstructed team history.</p><button type="button" data-p="individualRecords">View private career-wide XI records</button></div>';
+ return topBar()+'<div class="screen"><h1>Coach / Owner Dashboard</h1>'
+ +'<div class="card" role="status"><h2>'+e(GUEST_FEATURE_MSG)+'</h2><p>The dashboard reads stats a team owner shares from another account, so it needs two signed-in players. Your own team match records are still kept on this device and shown in XI Records.</p></div>'
+ +'<div class="row"><button data-p="individualRecords">Open XI Records</button><button class="secondary" data-p="home">Home</button></div></div>';
 }
-
 function stateCode(s){return(s||"XXX").replace(/[^A-Za-z]/g,"").slice(0,3).toUpperCase().padEnd(3,"X")}
 function genTeamId(state){return "TEAM-"+stateCode(state)+"-"+safeMatchId().replace(/[^A-Za-z0-9]/g,"").toUpperCase()}
 function loadTeams(){try{return JSON.parse(localStorage.getItem("blindCricketTeams_v2")||"{}")}catch{return{}}}
 function saveTeamLocal(team){let t=loadTeams();t[team.teamId]=team;localStorage.setItem("blindCricketTeams_v2",JSON.stringify(t))}
-async function pushTeamCloud(team){try{await runTransaction(db,async tx=>{const snap=await tx.get(doc(db,"teams",team.teamId));if(snap.exists())throw Error("Team ID already exists. Nothing was overwritten. Retry to get another ID.");if(auth.currentUser?.uid!==team.ownerUid||player.uid!==team.ownerUid||!canChangeProfile())throw Error("Account changed.");tx.set(doc(db,"teams",team.teamId),team)});const snap=await getDocFromServer(doc(db,"teams",team.teamId));if(!snap.exists()||snap.data().ownerUid!==team.ownerUid||auth.currentUser?.uid!==team.ownerUid)throw Error("Team creation readback unavailable. Check before retrying.");return true}catch(x){err="Team cloud save failed ("+(x.code||"unknown-error")+"). Saved on this device only.";announce(err,true);return false}}
+async function pushTeamCloud(team){
+ // Teams are kept in this browser only in guest mode. The Team ID format and the
+ // owner field are unchanged so the rest of team mode behaves the same.
+ try{
+  if(loadTeams()[team.teamId]){err="That Team ID already exists in this browser. Retry to get another ID.";announce(err,true);return false}
+  saveTeamLocal(team);
+  guestStoreSet("teams/"+team.teamId,team);
+  return true;
+ }catch(x){err="Team could not be saved in this browser ("+(x.message||"storage error")+").";announce(err,true);return false}
+}
+// Kept from the original build, where these sat next to the team save.
 let squadDraft=[],selectedOpponentTeam=null;
 const OFFLINE_TOURNAMENT_ROUNDS=3;
 function activeTournament(){return player.offlineTournament&&player.offlineTournament.status==="active"}
@@ -2047,7 +2054,7 @@ function menuOverlay(){
   ["home","Home"],["matchSetup","Play Match"],["career","Career"],["profile","Profile"],["shop","Shop"],["life","Virtual Life"],["individualRecords","XI Records"],
   ["mycollection","My Collection"],["mySquad","My Squad"],["teamCreate","Team Create"],["teamVsTeam","Team Vs Team"],
   ["coach","Coach Profile"],["dashboard","Coach / Owner Dashboard"],["tournaments","Tournaments"],["leagues","Leagues / Points Table"],["squadPack","Squad Data Pack"],["ibplAuction","IBPL Auction / Owner Mode"],
-  ["settings","Settings"],["resume","Resume Match / Tournament"],...(isAdmin()?[["admin","Open Admin Page"]]:[]),["logout","Logout"]
+  ["settings","Settings"],["resume","Resume Match / Tournament"]
  ];
  return '<div class="modal-back" id="menuBack"><div class="modal" style="text-align:left;max-width:360px" role="dialog" aria-modal="true" tabindex="-1" aria-label="Menu"><button type="button" id="closeMenu" aria-label="Close menu">Close</button><h2 style="text-align:center">Menu</h2><div class="grid menu-grid" style="grid-template-columns:1fr">'
  +items.filter(([id])=>{
@@ -2107,27 +2114,7 @@ function downloadAdminData(){if(!isAdmin())return;
  announce((adminAllLoaded?"Full":"Partial")+" player data CSV downloading: "+adminRecords.length+" profiles.",true);
 }
 function adminScreen(){
- if(!isAdmin())return topBar()+'<div class="screen" role="alert"><h1>Access denied</h1><p>This page is restricted to the game owner.</p></div>';
- const sum=key=>adminRecords.reduce((n,row)=>n+(Number(row.data[key])||0),0);
- const top=[...adminRecords].sort((a,b)=>(+b.data.wins||0)-(+a.data.wins||0)).slice(0,10);
- const recent=adminRecords.filter(row=>row.data.createdAt).sort((a,b)=>Number(b.data.createdAt?.toMillis?.()||b.data.createdAt||0)-Number(a.data.createdAt?.toMillis?.()||a.data.createdAt||0)).slice(0,10);
- const selected=adminRecords.find(r=>r.id===adminSelectedUid);
- const complete=adminAllLoaded;
- return topBar()+'<div class="screen"><h1>Admin Stats</h1><p>Private game statistics from saved Firestore player profiles. '+(complete?'All saved player profiles loaded.':'Partial results: '+adminRecords.length+' profiles loaded so far; load more to complete totals.')+'</p>'
- +(adminError?'<p role="alert">'+e(adminError)+'</p>':'')
- +'<div class="grid">'+[["Saved players",adminRecords.length],["Matches played",sum("matches")],["Wins",sum("wins")],["Losses",sum("losses")],["Tournaments won",sum("tournamentsWon")]].map(([label,value])=>'<div class="card"><strong>'+e(label)+'</strong><p>'+value+(complete?'':' so far')+'</p></div>').join("")+'</div>'
- +'<p class="muted">Saved players are not necessarily every Firebase Authentication signup. Past profiles may lack a join date. Totals are complete only once every batch loads, and use Firestore reads from the free daily quota.</p>'
- +(adminLoading?'<p role="status">Loading profiles...</p>':adminAllLoaded?'':'<button id="adminLoad" type="button">Load next 100 player profiles</button>')
- +'<button id="adminDownload" type="button">Download full data (CSV)</button><p class="muted">For a complete CSV, load every 100-player batch first. A partial download is labeled partial.</p>'
- +'<h2>Top players by wins'+(complete?'':' (loaded so far)')+'</h2><ol>'+top.map(row=>'<li>'+e(row.data.name||"Unnamed player")+' - '+(+row.data.wins||0)+' wins</li>').join("")+'</ol>'
- +'<h2>Recent players by recorded join date'+(complete?'':' (loaded so far)')+'</h2><ol>'+recent.map(row=>'<li>'+e(row.data.name||"Unnamed player")+' - '+e(adminDate(row.data.createdAt))+'</li>').join("")+'</ol>'
- +'<h2>Individual profiles'+(complete?'':' (loaded so far)')+'</h2><ul>'+adminRecords.map(row=>'<li><button type="button" class="secondary" data-admin-profile="'+e(row.id)+'">View '+e(row.data.name||"Unnamed player")+' (ID '+e(row.id)+')</button></li>').join("")+'</ul>'
- +(selected?adminProfile(selected):'<p>Select a player to see their saved profile.</p>')
- +announcementsAdminForm()+'<h2>Feedback</h2><p>Private messages submitted by signed-in players. Load all pages for a complete list.</p>'
- +(feedbackAdminError||feedbackReplyError?'<p role="alert">'+e(feedbackAdminError||feedbackReplyError)+'</p>':'')
- +(feedbackLoading?'<p role="status">Loading feedback...</p>':feedbackAllLoaded?'<p>All feedback loaded.</p>':'<button id="feedbackLoad" type="button">Load next 100 feedback messages</button>')
- +'<button id="feedbackDownload" type="button">Download feedback (CSV)</button>'
- +'<ul>'+feedbackRows.map(row=>'<li class="card"><b>'+e(row.data.name||"Player")+'</b> ('+e(row.data.email||"")+') - '+e(adminDate(row.data.createdAt))+'<p>'+e(row.data.text||"")+'</p>'+(row.data.replyText?'<p>Reply sent: '+e(row.data.replyText)+'</p>':'<button type="button" data-reply-feedback="'+e(row.id)+'">Reply</button>')+'</li>').join('')+'</ul></div>';
+ return topBar()+'<div class="screen" role="alert"><h1>Admin page</h1><p>'+e(GUEST_FEATURE_MSG)+'</p><p>This page reads every player profile, so it only opens for the owner signed in with the admin Google account.</p><button class="secondary" data-p="home">Back to home</button></div>';
 }
 function nav(){return'<div class="nav" style="margin-bottom:10px"><button class="secondary" data-p="home">Home</button><button class="secondary" data-p="career">Career</button><button class="secondary" data-p="profile">Profile</button><button class="secondary" data-p="shop">Shop</button><button class="secondary" data-p="life">Virtual Life</button><button class="secondary" data-p="settings">Settings</button></div>'}
 
@@ -2142,12 +2129,15 @@ function homeHandCricket(){
  +'<button class="bigbtn" data-p="leagues"><b>LEAGUES AND POINTS TABLE</b><span>Real competitions, your team, a spoken points table</span></button>'
  +'<div class="badge">Team XI: minimum 4 B1 and 3 B2, maximum 4 B3. B1 bat runs count double.</div>'
  +'<div class="card"><h2>Daily Challenge</h2><p>Score '+dailyTarget(gameDay())+' runs in one 3-over match for '+money(150)+' bonus. '+(player.dailyChallengeDay===gameDay()?'Completed today.':'One reward per day.')+'</p><button id="startDaily" '+(player.dailyChallengeDay===gameDay()?'disabled':'')+'>Start 3-over challenge</button></div>'
- +'<div class="row"><button data-p="leaderboard">Top 10 leaderboard</button><button data-p="friends">Friend challenges</button></div>'
+ +'<div class="row"><button data-p="leaderboard">Top 10 leaderboard (needs sign in)</button><button data-p="friends">Friend challenges (needs sign in)</button></div>'
  +'<div class="row" style="margin-top:14px">'+(resumableMatch()?'<button class="secondary" id="resumeHome">Resume Saved Match</button>':'<span class="muted">No saved match to resume.</span>')+'<button class="secondary" data-p="resumeTournament">'+(activeTournament()?'Continue Offline Tournament':'Offline Tournaments')+'</button></div>'
  +'</div>';
 }
-function helpScreen(){return topBar()+'<div class="screen"><h1>Feedback / Query</h1><p>Send a private message to the game owner. Your signed-in name and email will be included.</p><form id="feedbackForm"><label>Name<input value="'+e(auth.currentUser?.displayName||player.name||"Player")+'" readonly></label><label>Email<input type="email" value="'+e(auth.currentUser?.email||"")+'" readonly></label><label for="feedbackText">Enter your feedback</label><textarea id="feedbackText" required minlength="1" maxlength="2000" rows="6" placeholder="Feedback or query"></textarea><button type="submit">Submit</button></form><p id="feedbackStatus" role="status">'+e(feedbackError)+'</p><button class="secondary" data-p="home">Back</button></div>'}
-
+function helpScreen(){
+ return topBar()+'<div class="screen"><h1>Feedback / Query</h1>'
+ +'<div class="card" role="status"><h2>'+e(GUEST_FEATURE_MSG)+'</h2><p>Feedback is sent to the game owner with the name and email of a signed-in player. In guest mode there is no account to attach, so the form is switched off here.</p></div>'
+ +'<button class="secondary" data-p="home">Back</button></div>';
+}
 function careerScreen(){
  let cur=levelData(player.level),nxt=nextLevelData(player.level);
  let prog=nxt?reqLine(nxt.req,player):[];
@@ -2179,7 +2169,7 @@ function profileScreen(){
  return topBar()+nav()+showSyncStatus()+'<div class="screen"><h1>👤 Profile</h1><button data-p="editProfile">Edit Profile</button>'
  +'<p role="status">Offline tournaments won: '+(player.tournamentsWon||0)+'. Tournament matches won overall: '+(player.tournamentMatchesWon||0)+'. Matches won within the current tournament: '+(player.offlineTournament?.wins||0)+'.</p>'
  +'<h2>Wins by format</h2><ul>'+Object.entries(player.formatWins||{}).sort(([a],[b])=>a.localeCompare(b)).map(([format,count])=>'<li>'+e(format)+': '+count+' wins</li>').join('')+'</ul>'
- +'<p>Your User ID: <span id="profileUid">'+e(auth.currentUser?.uid||"Not signed in")+'</span> <button type="button" class="secondary" id="readUid">Read my User ID aloud</button></p>' 
+ +'<p>This guest profile is kept in this browser only. Guest mode has no User ID to share.</p>' 
  +'<div class="grid"><div class="card" style="display:flex;gap:14px;align-items:center">'+av+'<div><h3 style="margin:0">'+e(player.name)+'</h3><p class="muted" style="margin:4px 0">'+e(player.email||"Offline player")+'</p><span class="badge">'+e(cur.title)+'</span></div></div>'
  +'<div class="card"><h3>Wallet</h3><div class="stat">'+money(player.balance)+'</div><p class="muted">Format salary is paid every completed match; a career salary is also paid every tenth match.</p></div></div>'
  +(hasMatches?('<div class="grid" style="margin-top:14px">'+statPairs.map(a=>'<div class="card"><span class="muted">'+a[0]+'</span><div class="stat" style="font-size:20px">'+a[1]+'</div></div>').join("")+'</div>')
@@ -2188,8 +2178,7 @@ function profileScreen(){
  +'<div class="card"><span class="muted">Career Level</span><div class="stat" style="font-size:20px">'+cur.level+' — '+e(cur.title)+'</div></div>'
  +'<div class="card"><span class="muted">Team</span><div class="stat" style="font-size:20px">'+(player.teamName?e(player.teamName):"No team yet")+'</div>'+(player.teamId?'<p class="muted">'+e(player.teamId)+'</p>':'')+'</div>'
  +'</div>'
- +'<h2>Player lookup</h2><p>Other signed-in players who know your User ID can see your name, level and match totals by default. Turn this off to remove your public game profile. They cannot see your email, wallet, location or inventory.</p><label><input id="sharePublicProfile" type="checkbox" '+(player.sharePublicProfile?'checked':'')+'> Allow other players to look up my public game profile by User ID</label><button id="savePublicProfile" type="button">Save lookup choice</button>'
- +savedPlayersPanel()
+ +'<div class="card" role="status"><h2>Player lookup</h2><p>'+e(GUEST_FEATURE_MSG)+'</p><p>Public profiles, saved players and friend challenges all show other people, so they are off in guest mode.</p></div>' 
  +'<h2 style="margin-top:20px">My Collection</h2>'+collectionGrid()
  +'<h2 style="margin-top:20px">Achievements</h2><div class="grid">'+(player.achievements.length?player.achievements.map(id=>{let a=ACHIEVEMENTS.find(x=>x.id===id);return a?'<div class="card"><b>🏅 '+e(a.name)+'</b><p class="muted">'+e(a.desc)+'</p></div>':''}).join(""):'<p class="muted">No achievements yet.</p>')+'</div>'
  +'<h2 style="margin-top:20px">Match History</h2><div class="log">'+(player.history.length?player.history.slice().reverse().slice(0,20).map(h=>'<div class="card" style="margin:8px 0"><b>'+e(h.result)+'</b> — '+h.runs+' runs, '+h.wickets+' wkts — Reward '+money(h.reward)+'<br><span class="muted">'+new Date(h.date).toLocaleString()+'</span></div>').join(""):"<p class='muted'>No matches yet.</p>")+'</div>'
@@ -2255,7 +2244,7 @@ async function saveRecipient(){if(!recipientPreview)return;
  render();
 }
 // Shared update feed: one admin write, at most 20 announcements per listener.
-// Test and live channels remain separate even though the Firebase project is shared.
+// Test and live announcement channels stay separate in the signed-in game.
 const ANNOUNCEMENT_CHANNEL="live";
 let announcementRows=[],announcementUnsubscribe=null,announcementError="",announcementBusy=false,announcementDraft={title:"",text:""};
 let itemNotificationRows=[],itemNotificationUnsubscribe=null,itemNotificationError="",autoGiftBusy=false;
@@ -2378,19 +2367,20 @@ async function decideTrade(id,accept,automatic=false){
 }
 async function sellItem(id){
  if(economyBusy)return;
- const owned=player.inventory[id],it=SHOP.find(i=>i.id===id),uid=auth.currentUser?.uid;
- if(!owned||!it||!uid)return;
+ const owned=player.inventory[id],it=SHOP.find(i=>i.id===id);
+ if(!owned||!it)return;
  const price=Math.floor(shopPrice(it.base,player.level)/2);
- if(!confirm("Sell "+it.name+" for "+money(price)+"?"))return;economyBusy=true;
- let expectedOwnSignature=null;try{
-  if(!await pushCloud())throw Error(err||"Save first before changing items.");
-  return await queuedProfileAction(async()=>{
-  const localBefore=cloudSignature(sanitizeForCloud(player));
-  const ref=doc(db,"players",uid);
-  await runTransaction(db,async tx=>{const snap=await tx.get(ref);const data=snap.data();if(cloudChanged(uid,data))throw Error("Your cloud profile changed. Sale stopped; compare copies first.");if(!data?.inventory?.[id])throw Error("Item no longer owned.");const inventory={...data.inventory};delete inventory[id];const ownUpdate={inventory,balance:(data.balance||0)+price};expectedOwnSignature=cloudSignature({...data,...ownUpdate});tx.update(ref,ownUpdate)});
-  const latest=await getDocFromServer(ref);if(!latest.exists()||auth.currentUser?.uid!==uid)throw Error("Action committed but verification unavailable or account changed. Check cloud state before retrying.");if(latest.exists()&&auth.currentUser?.uid===uid){if(cloudSignature(latest.data())!==expectedOwnSignature)throw Error("Cloud changed after this sale; compare before continuing.");if(cloudSignature(sanitizeForCloud(player))!==localBefore){keepRecoveryCopy(player,null);throw Error("Item action saved online but local progress changed. Device copy kept; compare saves before continuing.")}recordCloudBaseline(uid,latest.data());player.inventory=latest.data().inventory||{};player.balance=latest.data().balance||0;if(latest.data().lastTradeId!==undefined)player.lastTradeId=latest.data().lastTradeId;rememberEconomy(uid,latest.data());saveLocal()}msg=it.name+" sold for "+money(price)+".";announce(msg,true);render();
- });
- }catch(x){tradeError=x.message||x.code||"Sell failed.";announce(tradeError,true);render()}finally{economyBusy=false;render()}
+ if(!confirm("Sell "+it.name+" for "+money(price)+"?"))return;
+ economyBusy=true;
+ try{
+  const inventory={...player.inventory};delete inventory[id];
+  player.inventory=inventory;
+  player.balance=(Number(player.balance)||0)+price;
+  saveLocal();pushCloud();
+  msg=it.name+" sold for "+money(price)+".";
+  announce(msg,true);
+ }catch(x){tradeError=x.message||"Sell failed.";announce(tradeError,true)}
+ finally{economyBusy=false;render()}
 }
 function tradeList(rows,inbound){return rows.length?'<ul>'+rows.map(r=>'<li class="card">'+e(SHOP.find(i=>i.id===r.itemId)?.name||r.itemId)+" - "+e(r.kind)+" - " +money(r.price||0)+" - "+e(r.status)+". "+(inbound?"From "+e(r.fromUid):"To "+e(r.toUid))+(inbound&&r.status==="pending"?'<div><button data-accept="'+e(r.id)+'">Accept</button> <button class="secondary" data-decline="'+e(r.id)+'">Decline</button></div>':"")+'</li>').join("")+'</ul>':'<p>No requests found.</p>'}
 /* Virtual career lifestyle: separate from consumable cricket gear. No real money. */
@@ -2431,30 +2421,20 @@ function applyVerifiedLife(uid,data){
 }
 let lifeBusy=false;
 async function lifeTransaction(fn){
+ // Same rule as before, applied to the browser copy: one change at a time,
+ // balance and asset checks inside fn, nothing written if fn refuses.
  if(lifeBusy)return false;
- if(!canChangeProfile()){announce("Wait for your profile to finish syncing before changing virtual assets.",true);return false}
- lifeBusy=true;const uid=auth.currentUser.uid,ref=doc(db,"players",uid);
+ if(!canChangeProfile()){announce("Wait for your profile to finish loading before changing virtual assets.",true);return false}
+ lifeBusy=true;
  try{
-  if(!await pushCloud())throw Error(err||"Save local changes before changing virtual assets.");
-  // Drain prior player writes before checking the authoritative cloud profile.
-  return await queuedProfileAction(async()=>{
-  const localBefore=cloudSignature(sanitizeForCloud(player));
-  const baseline=cloudBaseline?.uid===uid?cloudBaseline.signature:null;
-  let did=false,committedSignature=null;
-  await runTransaction(db,async tx=>{
-   const snap=await tx.get(ref),live=snap.exists()?snap.data():null;
-   if(!live||baseline!==cloudSignature(live))throw Error("Cloud profile changed. Refresh and compare your copies before investing.");
-   if(Number(player.balance)!==Number(live.balance)||exactProfile(player.lifeAssets||[])!==exactProfile(live.lifeAssets||[])||exactProfile(player.lifeLedger||[])!==exactProfile(live.lifeLedger||[]))throw Error("Unsaved local money or assets changed after the save. Save again before investing.");
-   const update=fn(live);if(!update)return;
-   did=true;committedSignature=cloudSignature({...live,...update});tx.update(ref,update);
-   const result={...live,...update};if(result.shareWealth)tx.set(doc(db,"wealthLeaderboard",uid),wealthProfile(result,uid));else tx.delete(doc(db,"wealthLeaderboard",uid));
-  });
-  if(!did)return false;
-  const latest=await getDocFromServer(ref);
-  if(!latest.exists()||cloudSignature(latest.data())!==committedSignature)throw Error("Cloud changed after the virtual asset transaction. Compare copies before continuing.");
-  if(cloudSignature(sanitizeForCloud(player))!==localBefore){keepRecoveryCopy(player,null);throw Error("Asset action saved online but local progress changed. Compare your device and cloud copies.")}if(auth.currentUser?.uid!==uid)throw Error("Account changed after asset action. Verify that account before retrying.");applyVerifiedLife(uid,latest.data());return true;
-  });
- }catch(x){announce("Virtual asset change stopped: "+(x.message||x.code||"cloud error"),true);return false}
+  const live=JSON.parse(JSON.stringify(sanitizeForCloud(player)));
+  const update=fn(live);
+  if(!update)return false;
+  Object.assign(player,update);
+  saveLocal();pushCloud();
+  render();
+  return true;
+ }catch(x){announce("Virtual asset change stopped: "+(x.message||x.code||"error"),true);return false}
  finally{lifeBusy=false}
 }
 async function settleLifeMonth(){
@@ -2519,23 +2499,22 @@ function lifeScreen(){
 
 function shopScreen(){
  let band=inflationBand(player.level);
+ const owned=Object.keys(player.inventory||{});
  return topBar()+nav()+'<div class="screen"><h1>🛍️ Shop</h1><p>Wallet: <b>'+money(player.balance)+'</b>. Prices scale with your career level.</p>'
  +'<p class="muted">Items are collectible in-game. Equipment stat bonuses are not implemented yet.</p><h2>Shop catalog</h2>'
  +'<div class="grid">'+SHOP.map(i=>{
    let price=shopPrice(i.base,player.level);
-   let owned=player.inventory[i.id];
+   let have=player.inventory[i.id];
    let inflated=price>i.base;
    return '<div class="card"><h3>'+e(i.name)+'</h3>'
     +(inflated?'<p class="muted" style="text-decoration:line-through">Original Price: '+money(i.base)+'</p><p>New Price: '+money(price)+'</p><p class="muted">Inflation '+band.label+'</p>':'<p>Price: '+money(price)+'</p>')
-    +'<p>Durability: '+(owned?owned.dur:0)+'/'+i.dur+'</p>'
-    +'<button data-buy="'+i.id+'" aria-label="'+(owned?"Owned: ":"Buy ")+e(i.name)+' for '+money(price)+' virtual game money" '+(player.balance<price||owned?"disabled":"")+'>'+(owned?"Owned":"Buy")+'</button>'+(owned?'<button class="secondary" data-sell="'+i.id+'" aria-label="Sell or gift '+e(i.name)+'">Sell or gift this item</button>':'')+'</div>';
+    +'<p>Durability: '+(have?have.dur:0)+'/'+i.dur+'</p>'
+    +'<button data-buy="'+i.id+'" aria-label="'+(have?"Owned: ":"Buy ")+e(i.name)+' for '+money(price)+' virtual game money" '+(player.balance<price||have?"disabled":"")+'>'+(have?"Owned":"Buy")+'</button>'+(have?'<button class="secondary" data-sell="'+i.id+'" aria-label="Sell '+e(i.name)+' back to the game">Sell this item</button>':'')+'</div>';
  }).join("")+'</div>'
- +'<p><button type="button" data-p="life">Open virtual life and investments</button></p>'+'<h2 style="margin-top:20px">My Items</h2>'+collectionGrid()
- +'<h2>Sell item</h2><p>Choose how to sell. A player sale needs the recipient to accept; a game buyback pays immediately.</p><label>Item<select id="sellChoiceItem">'+Object.keys(player.inventory).map(id=>'<option value="'+e(id)+'" '+(selectedSellItem===id?'selected':'')+'>'+e(SHOP.find(i=>i.id===id)?.name||id)+'</option>').join('')+'</select></label><div class="row"><button type="button" id="sellToPlayer" '+(Object.keys(player.inventory).length?'':'disabled')+'>Sell to a player - enter Player ID</button><button type="button" id="sellToGame" '+(Object.keys(player.inventory).length?'':'disabled')+'>Sell back to game</button></div>'
- +'<h2>Gift or sell to a player</h2><form id="itemOffer" class="form"><label>Item<select id="offerItem">'+Object.keys(player.inventory).map(id=>'<option value="'+e(id)+'" '+(selectedSellItem===id?'selected':'')+'>'+e(SHOP.find(i=>i.id===id)?.name||id)+'</option>').join("")+'</select></label><label>Recipient Player ID<input id="recipientUid" required autocomplete="off"></label><label>Saved players<select id="savedRecipient"><option value="">Select a saved player</option>'+savedPlayerOptions()+'</select></label><button type="button" id="lookupRecipient">Look up Player ID</button><p id="recipientStatus" role="status" aria-live="polite">Look up the ID to see the player before sending.</p><button type="button" id="saveRecipient" disabled>Save Player</button><label>Gift or sale<select id="offerKind"><option value="gift">Gift</option><option value="sale">Sale</option></select></label><label>Price in ₹ for sale (gift is free)<input id="offerPrice" type="number" min="0" step="1" value="0"></label><p id="suggestedPrice" role="status"></p><button type="submit" '+(Object.keys(player.inventory).length?'':'disabled')+'>Review and send request</button></form>'
- +savedPlayersPanel()
- +'<h2>Item requests</h2><button id="refreshTrades" class="secondary">Refresh requests</button>'+(tradeLoading?'<p role="status">Loading requests...</p>':'')+(tradeError?'<p role="status">'+e(tradeError)+'</p>':'')
- +'<h3>Received</h3>'+tradeList(incomingTrades,true)+'<h3>Sent</h3>'+tradeList(outgoingTrades,false)
+ +'<p><button type="button" data-p="life">Open virtual life and investments</button></p>'
+ +'<h2 style="margin-top:20px">My Items</h2>'+collectionGrid()
+ +'<h2>Sell item</h2><p>Selling an item back to the game pays half its current price in virtual money. Player-to-player sales and gifts need a signed-in account.</p><label>Item<select id="sellChoiceItem">'+owned.map(id=>'<option value="'+e(id)+'" '+(selectedSellItem===id?'selected':'')+'>'+e(SHOP.find(i=>i.id===id)?.name||id)+'</option>').join("")+'</select></label><div class="row"><button type="button" id="sellToGame" '+(owned.length?'':'disabled')+'>Sell back to game</button></div>'
+ +'<div class="card" role="status"><h2>Gifts and player sales</h2><p>'+e(GUEST_FEATURE_MSG)+'</p><p>Gifts, sale offers to another player, saved players and item requests are switched off here.</p></div>'
  +'</div>';
 }
 
@@ -2553,10 +2532,9 @@ function settingsScreen(){
  +'<label>Commentary language<select id="commLang"><optgroup label="By language (random pack)">'+langOptions+'</optgroup><optgroup label="Specific commentator">'+packOptions+'</optgroup></select></label>'
  +'<div class="row"><button id="saveSet">Save Settings</button><button class="secondary" id="testTts">Test TTS</button><button class="secondary" id="testCommentary">Test Commentary Play</button></div>'
  +'<p class="muted">Sound library: '+SOUND_TOTAL+' clips across '+Object.keys(MANIFEST).length+' commentary packs.</p>'
- +'<h2>Privacy and data</h2><button class="secondary" data-p="privacy">Read the privacy notice</button>'
- +'<p class="muted">Public profile lookup is '+(player.sharePublicProfile?"on":"off")+'. Change it in Profile. Consent on record: '+(consentCurrent()?"yes, version "+e(player.consent.version):"not given yet")+'.</p>'
- +'<button class="danger" id="deleteAccount">Delete my account and data</button>'
- +'<button class="danger" id="logout">Logout</button>'
+ +'<h2>Privacy and data</h2><button class="secondary" data-p="privacy">Read the guest privacy notice</button>'
+ +'<p class="muted">Guest mode keeps your name, progress, wallet, squad, leagues and settings in this browser only. Nothing is uploaded. There is no Google sign-in and no Firebase project behind this build.</p>'
+ +'<button class="danger" id="deleteAccount">Reset this guest profile</button>'
  +'</div></div>';
 }
 
@@ -2754,12 +2732,13 @@ function resumeScreen(){
 
 /* ---------------- Auth screens ---------------- */
 function authScreen(){
- root.innerHTML='<main id="main" class="screen" style="max-width:560px;margin:60px auto;text-align:center"><h1>🏏 Blind Cricket Pro Ultimate</h1><p class="muted">Sign in to save your profile, wallet, career progress and shop items.</p><button id="google" type="button" aria-label="Sign in with Google, opens a new window" style="width:100%;min-height:52px;font-size:17px">Continue with Google</button>'+(logoutNotice?'<div class="notice" role="status">'+e(logoutNotice)+'</div>':'')+(err?'<div class="notice err" role="alert">'+e(err)+'</div><button id="retryAuth" type="button">Retry loading sign-in</button>':'')+'</main>';
+ // Only a fallback: guest mode always has a player, so this should not appear.
+ root.innerHTML='<main id="main" class="screen" style="max-width:560px;margin:60px auto;text-align:center"><h1>🏏 Blind Cricket Pro Ultimate</h1><p class="muted">Starting the guest game...</p><button id="retryAuth" type="button">Start again</button></main>';
  bind();
 }
 function loadingScreen(){
- root.innerHTML='<main id="main" class="screen" style="max-width:560px;margin:60px auto;text-align:center"><h1>🏏 Blind Cricket Pro Ultimate</h1><p>Signing in with Google...</p>'
- +(signInWaitExpired?'<div role="alert"><p>Sign-in is taking longer than expected. If you opened this link inside WhatsApp or another app, open it in Chrome instead.</p><button id="retrySignIn" type="button">Retry sign-in</button></div>':'<p class="muted" role="status">Please wait...</p>')+'</main>';
+ root.innerHTML='<main id="main" class="screen" style="max-width:560px;margin:60px auto;text-align:center"><h1>🏏 Blind Cricket Pro Ultimate</h1><p>Loading the game...</p>'
+ +(signInWaitExpired?'<div role="alert"><p>Loading is taking longer than expected. Reload the page to try again.</p><button id="retrySignIn" type="button">Reload</button></div>':'<p class="muted" role="status">Please wait...</p>')+'</main>';
  let retry=document.getElementById("retrySignIn");if(retry)retry.onclick=()=>window.location.reload();
 }
 function onboardingScreen(){
@@ -2778,28 +2757,17 @@ function onboardingScreen(){
 }
 /* ---------------- Privacy notice (DPDP) ---------------- */
 function privacyScreen(){
- const isNew=privacyReturnPage==="onboarding";
- root.innerHTML='<main id="main" class="screen" style="max-width:640px;margin:30px auto" tabindex="-1"><h1>Privacy notice</h1><p class="muted">Version '+PRIVACY_VERSION+'. Please read this before you play.</p>'
- +'<div class="card"><h2>What the game stores</h2><ul>'
- +'<li>Your Google sign-in: name, email, photo link and account ID, so your progress follows you to another device.</li>'
- +'<li>Your blind cricket category (B1, B2 or B3) and your role, because a B1 batter scores double runs.</li>'
- +'<li>Game progress: matches, runs, wickets, level, in-game money, shop items, squad, team and a saved match.</li>'
- +'<li>Profile details you may type yourself: village or city, state, age, academy and family background. They are optional; leave them empty if you prefer.</li>'
- +'<li>Any message you send through Feedback / Query.</li></ul></div>'
- +'<div class="card"><h2>Who can see it</h2><ul>'
- +'<li>Only you, unless you switch a sharing option on yourself.</li>'
- +'<li>Public profile lookup is off by default. If you turn it on, signed-in players who know your User ID can see your name, level and match totals.</li>'
- +'<li>The leaderboard and the richest list are off by default.</li>'
- +'<li>Team dashboard sharing is off by default. If you turn it on, a coach who knows your Team ID can see player names and match stats.</li>'
- +'<li>The game owner can read the player list to run the game and answer feedback.</li></ul></div>'
- +'<div class="card"><h2>Where it is kept</h2><p>On Google Firebase servers outside India, and as a copy in this browser so the game works offline. There is no advertising or tracking code.</p></div>'
- +'<div class="card"><h2>Deleting it</h2><p>Settings has Delete my account and data. It removes your profile, your public rows, your teams and your sign-in. You can also ask through Feedback / Query.</p></div>'
- +'<div class="card"><h2>Questions or complaints</h2><p>Use Feedback / Query in the game. The game owner reads every message.</p><p>If you are under 18, ask a parent or guardian to read this with you before you agree.</p></div>'
- +'<p><label><input type="checkbox" id="privacyAgree"> I have read this notice and I agree to my game data being stored and used as described.</label></p>'
- +'<button type="button" id="privacyAccept" disabled>Agree and continue</button> '
- +(isNew?'':'<button type="button" id="privacyLater" class="secondary">Not now</button> ')
- +'<button type="button" id="privacySignOut" class="secondary">Sign out</button>'
- +'<p role="status">'+(consentCurrent()?"You agreed to this notice on "+new Date(player.consent.at).toLocaleDateString()+".":"You have not agreed to this notice yet.")+'</p></main>';
+ root.innerHTML='<main id="main" class="screen" style="max-width:640px;margin:30px auto" tabindex="-1"><h1>Privacy notice</h1><p class="muted">Guest build, version '+PRIVACY_VERSION+'. Please read this before you play.</p>'
+ +'<div class="card"><h2>What this build stores</h2><ul>'
+ +'<li>Only on this device, inside this browser: your player name, blind cricket category, role, match progress, in-game money, shop items, squad, league season and settings.</li>'
+ +'<li>Nothing is sent to a server. There is no Google sign-in, no Firebase project, and no advertising or tracking code.</li>'
+ +'<li>Your name and details are not uploaded and are not visible to anyone else.</li>'
+ +'<li>Clearing this site data in the browser, or pressing Reset this guest profile in Settings, deletes all of it.</li></ul></div>'
+ +'<div class="card"><h2>What is switched off</h2><p>Leaderboards, the richest list, gifts, sale offers to other players, friend challenges, the coach dashboard, feedback to the game owner and the admin page all need an account. They are off in this build and say so when opened.</p></div>'
+ +'<div class="card"><h2>Questions</h2><p>The signed-in game has a Feedback / Query form. This guest build does not send messages.</p><p>If you are under 18, ask a parent or guardian to read this with you.</p></div>'
+ +'<p><label><input type="checkbox" id="privacyAgree" checked> I understand this build keeps my game data in this browser only.</label></p>'
+ +'<button type="button" id="privacyAccept">Continue</button> <button type="button" id="privacyLater" class="secondary">Back</button>'
+ +'<p role="status">'+(consentCurrent()?"Guest notice acknowledged on "+new Date(player.consent.at).toLocaleDateString()+".":"Guest notice not acknowledged yet.")+'</p></main>';
  bind();
 }
 async function acceptPrivacy(){
@@ -2817,48 +2785,25 @@ function clearLocalAccountData(uid){
  for(const k of drop)try{localStorage.removeItem(k)}catch{}
 }
 async function deleteMyAccount(){
+ // Local reset: the guest build has no account row, sign-in or public record to delete.
  if(deleteBusy)return;
- const uid=auth.currentUser?.uid;
- if(!uid){announce("Sign in first.",true);return}
- if(!confirm("Delete your account and all your game data? This removes your profile, public rows, teams, requests and sign-in. It cannot be undone."))return;
- if(!confirm("Last check. Delete everything now?"))return;
+ if(!confirm("Reset this guest profile? Matches, wallet, squad, league season and settings saved in this browser will be deleted. This cannot be undone."))return;
  deleteBusy=true;
- announce("Deleting your account and data. Please wait.",true);
- msg="Deleting your account and data...";err="";render();
- const failed=[];
- const attempt=async(label,fn)=>{try{await fn()}catch(x){failed.push(label+" ("+(x.code||x.message||"error")+")");console.warn("delete failed",label,x)}};
- let authDeleted=false;
  try{
-  await attempt("public profile",()=>deleteDoc(doc(db,"publicProfiles",uid)));
-  await attempt("leaderboard row",()=>deleteDoc(doc(db,"leaderboard",uid)));
-  await attempt("richest list row",()=>deleteDoc(doc(db,"wealthLeaderboard",uid)));
-  for(const [name,field] of [["feedback","uid"],["friendChallenges","fromUid"],["friendChallenges","toUid"],["itemRequests","fromUid"],["itemRequests","toUid"]]){
-   await attempt(name,async()=>{const snap=await getDocs(query(collection(db,name),where(field,"==",uid),limit(200)));for(const d of snap.docs)await deleteDoc(d.ref)});
-  }
-  for(const teamId of Object.keys(player.teamProgressById||{})){
-   await attempt("team stats "+teamId,async()=>{const rows=await getDocs(query(collection(db,"teamProgress",teamId,"players"),limit(100)));for(const r of rows.docs)await deleteDoc(r.ref)});
-   await attempt("team stats "+teamId,()=>deleteDoc(doc(db,"teamProgress",teamId)));
-  }
-  if(player.teamId)await attempt("team "+player.teamId,()=>deleteDoc(doc(db,"teams",player.teamId)));
-  await attempt("player profile",()=>deleteDoc(doc(db,"players",uid)));
-  try{await deleteUser(auth.currentUser);authDeleted=true}
-  catch(x){failed.push("sign-in account ("+(x.code||x.message||"error")+")");console.warn("deleteUser failed",x)}
-  if(!authDeleted)await attempt("sign out",()=>signOut(auth));
- }catch(x){failed.push("unexpected ("+(x.code||x.message)+")");console.warn("delete account",x)}
- clearLocalAccountData(uid);
- player={...freshProfile(),settings:{...DEFAULT_SETTINGS}};match=null;profileReady=false;
- stopDashboard();stopIncomingChallenges();stopCommentary();stopResultSound();fadeBgm(0);
- err="";deleteBusy=false;
- if(auth.currentUser)await attempt("sign out",()=>signOut(auth));
- page=auth.currentUser?"home":"login";msg="";
- logoutNotice=failed.length
-  ?"Your game data was deleted, but some items could not be removed: "+failed.join("; ")+". Sign in again and delete once more, or tell the owner through Feedback."
-  :authDeleted?"Your account and all your game data were deleted.":"Your game data was deleted. The Google sign-in itself could not be removed; sign in again and delete once more.";
- if(page==="home")msg=logoutNotice;
- announce(logoutNotice,true);render();
+  stopCommentary();stopResultSound();fadeBgm(0);
+  clearLocalAccountData(player.uid);
+  try{localStorage.removeItem(GUEST_STORE_KEY)}catch{}
+  guestStore={};
+  match=null;squadDraft=[];profileReady=false;
+  player={...freshProfile(),settings:{...DEFAULT_SETTINGS}};
+  page="home";msg="Guest profile reset. Starting again with a fresh profile.";
+  announce(msg,true);
+  loadGuest();
+ }catch(x){msg="Reset failed ("+(x.message||"unknown error")+").";announce(msg,true);render()}
+ finally{deleteBusy=false}
 }
 
-/* ---------------- Render dispatcher ---------------- */
+/* ---------------- Render dispatcher state (kept from the original build) ---------------- */
 let lastRenderedPage=null,lastDialogLabel=null,dialogReturnFocus=null,matchPromptFocusPending=false;
 function focusToken(el){
  if(!el||el===document.body)return null;
@@ -2927,7 +2872,7 @@ function renderContent(){
  if(page==="onboarding"){onboardingScreen();return}
  if(page==="loadError"){
   root.innerHTML='<main id="main" class="screen" role="alert"><h1>Profile could not load</h1><p>'+e(err)+'</p><button id="retryLoad" type="button">Retry loading profile</button></main>';
-  document.getElementById("retryLoad").onclick=()=>{if(!auth.currentUser){window.location.reload();return}booting=true;render();loadForUser(auth.currentUser)};
+  document.getElementById("retryLoad").onclick=()=>{booting=true;render();startGuest()};
   return;
  }
  let body;
@@ -2992,20 +2937,20 @@ async function saveOnboarding(ev){
  render();
 }
 async function buy(id){
- if(economyBusy)return;economyBusy=true;
- let it=SHOP.find(x=>x.id===id);if(!it){economyBusy=false;return}
- let price=shopPrice(it.base,player.level);
- if(!it||player.balance<price||player.inventory[id]){economyBusy=false;return}
- let expectedOwnSignature=null;try{
-  if(!await pushCloud())throw Error(err||"Save first before changing items.");
-  return await queuedProfileAction(async()=>{
-  const localBefore=cloudSignature(sanitizeForCloud(player));
-  const uid=auth.currentUser?.uid,ref=doc(db,"players",uid);
-  await runTransaction(db,async tx=>{const snap=await tx.get(ref);const data=snap.data();if(cloudChanged(uid,data))throw Error("Your cloud profile changed. Purchase stopped; compare copies first.");if(!data||data.inventory?.[id]||(data.balance||0)<price)throw Error("Item already owned or not enough ₹.");const ownUpdate={inventory:{...(data.inventory||{}),[id]:{dur:it.dur}},balance:data.balance-price};expectedOwnSignature=cloudSignature({...data,...ownUpdate});tx.update(ref,ownUpdate)});
-  const latest=await getDocFromServer(ref);if(!latest.exists()||auth.currentUser?.uid!==uid)throw Error("Action committed but verification unavailable or account changed. Check cloud state before retrying.");if(latest.exists()&&auth.currentUser?.uid===uid){if(cloudSignature(latest.data())!==expectedOwnSignature)throw Error("Cloud changed after this purchase; compare before continuing.");if(cloudSignature(sanitizeForCloud(player))!==localBefore){keepRecoveryCopy(player,null);throw Error("Item action saved online but local progress changed. Device copy kept; compare saves before continuing.")}recordCloudBaseline(uid,latest.data());player.inventory=latest.data().inventory||{};player.balance=latest.data().balance||0;if(latest.data().lastTradeId!==undefined)player.lastTradeId=latest.data().lastTradeId;rememberEconomy(uid,latest.data());saveLocal()}
-  msg=it.name+" purchased for "+money(price)+".";announce(msg,true);speak(msg);render();
- });
- }catch(x){tradeError=x.message||x.code||"Buy failed.";announce(tradeError,true);render()}finally{economyBusy=false;render()}
+ if(economyBusy)return;
+ const it=SHOP.find(x=>x.id===id);
+ if(!it)return;
+ const price=shopPrice(it.base,player.level);
+ if(player.balance<price||player.inventory[id])return;
+ economyBusy=true;
+ try{
+  player.balance=Math.max(0,(Number(player.balance)||0)-price);
+  player.inventory={...(player.inventory||{}),[id]:{dur:it.dur}};
+  saveLocal();pushCloud();
+  msg=it.name+" purchased for "+money(price)+".";
+  announce(msg,true);speak(msg);
+ }catch(x){tradeError=x.message||"Buy failed.";announce(tradeError,true)}
+ finally{economyBusy=false;render()}
 }
 function bind(){
  let followForm=document.getElementById("followTeamForm");if(followForm){followForm.onsubmit=followTeam;followForm.oninput=()=>{dashboardIdDraft=document.getElementById("dashboardTeamId").value}}
@@ -3264,27 +3209,15 @@ function bind(){
  protectBusyUI();
 }
 async function doLogout(){
- if(logoutBusy||recoveryBusy){announce("Wait for recovery before logging out.",true);return}
- logoutBusy=true;logoutNotice="";menuOpen=false;
- announce("Logging out. Please wait.",true);
- msg="Logging out. Please wait.";render();
- logoutTimer=setTimeout(()=>{if(logoutBusy){msg="Logout is taking longer than expected. Check your connection and try again.";announce(msg,true);render()}},10000);
- try{
-  await signOut(auth);
-  if(auth.currentUser)throw Error("Session is still active. Please try again.");
-  stopDashboard();stopIncomingChallenges();fadeBgm(0);stopCommentary();stopResultSound();
-  clearLocalSession();player={...freshProfile(),settings:{...DEFAULT_SETTINGS}};
-  page="login";match=null;profileReady=false;booting=false;msg="";err="";
-  logoutNotice="You have logged out.";announce(logoutNotice,true);render();
- }catch(x){
-  msg="Logout failed ("+(x.code||x.message||"network-error")+"). You are still signed in. Try again.";
-  announce(msg,true);render();
- }finally{clearTimeout(logoutTimer);logoutTimer=null;logoutBusy=false}
+ menuOpen=false;
+ msg="Guest mode has no account to sign out of. Your progress stays in this browser.";
+ announce(msg,true);
+ page="home";render();
 }
 
 /* ==================================================================
    40. LEAGUES WITH A POINTS TABLE
-   Competitions and their teams come from Shyam's own dataset
+   Competitions and their teams come from your own dataset
    ("Blind Cricket Teams and Squads Dataset", Tournaments and Teams tabs).
    Nothing here fetches anything: the list is in the file, and a squad
    data pack can add more teams.
@@ -3828,7 +3761,7 @@ function simFinish(){
 /* ==================================================================
    42. SQUAD DATA PACK
    Paste or import a squad list instead of typing 15 names. The column
-   order follows Shyam's own sheet ("Blind Cricket Teams and Squads
+   order follows your own sheet ("Blind Cricket Teams and Squads
    Dataset"), so a copy-paste from its Players, Teams or Tournaments tab
    imports as it is. Nothing is uploaded and nothing is fetched.
    ================================================================== */
@@ -4024,7 +3957,8 @@ window.addEventListener("keydown",(ev)=>{
  if(lower==="k"){ev.preventDefault();announce(KEYBOARD_HELP,true);return}
 });
 
-render();
+/* ---- Start: straight into the game, no sign-in step ---- */
+startGuest();
 </script></body></html>
 
 
