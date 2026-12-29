@@ -1,3 +1,52 @@
+# Blind Cricket test site update (29 Dec 2026, v9)
+
+Files: `index.html` (guest build, no sign-in, no network calls) aur `sw.js` (cache VERSION v8 -> v9).
+Commit message: "Simple home screen with four options".
+
+## v9 me kya badla (simple home screen)
+1. **Home screen pe sirf 4 bade buttons (bigbtn):**
+   - **PLAY** -> Match Setup (versus computer, waise hi jaise pehle "PLAY VERSUS COMPUTER").
+   - **TOURNAMENT** -> Tournament wizard (league tree, team, squad, rules, match list).
+   - **MY SQUAD** -> My Squad screen (squad, playing XI, team matches).
+   - **MORE** -> naya "More" screen, jisme baaki saare options hain.
+   - Logo (BLIND CRICKET) aur chhoti badge line (Team XI B1/B2/B3 rule) waise hi hain.
+   - Privacy notice card pehle jaise hi aata hai jab tak player agree na kare.
+   - Agar koi saved match chal raha hai to home pe chhota "Resume Saved Match" button bhi
+     dikhta hai (bade 4 buttons ke alawa, secondary style).
+2. **"More" screen (naya):**
+   - Match: Team Versus Computer, Leagues and Points Table, Daily Challenge, Resume Saved
+     Match, My Collection, XI Records, Team Create, Squad Data Pack, Coach/Owner Dashboard
+     (aur level 4+ pe Coach Profile, level 6+ pe IBPL Auction / Owner Mode - menu wale gate).
+   - Career and life: Career, Shop, Virtual Life, Profile.
+   - Settings and help: Settings, Notifications, Data & Sources, Feedback / Query.
+   - Upar wahi nav bar (Home, Career, Profile, Shop, Virtual Life, Settings) aur neeche
+     "Back to home" button. Har option bada bigbtn (min-height 64px, screen reader friendly).
+3. **Sign-in wale buttons home se hataye:** "Top 10 leaderboard (needs sign in)" aur
+   "Friend challenges (needs sign in)" ab home screen par nahi hain (guest build me ye
+   bekaar the). Baaki screens/features waise hi kaam karte hain.
+4. **Chhota navigation fix:** My Squad screen ke neeche "Home" button add kiya (pehle wahan
+   se seedha ghar wapas jaane ka button nahi tha).
+5. **Accessibility:** home ke 4 buttons ek `role="group" aria-label="Main options"` me hain,
+   More screen me section headings (Match, Career and life, Settings and help), sab bade
+   tap targets (64px+), keyboard/TalkBack se seedha focus aur Enter/Space se khulte hain.
+
+## Test karne ki list (v9, short)
+- Site kholo: https://mysterious-world-internet.github.io/blind-cricket-test/
+- Home pe sirf 4 bade buttons dikhne chahiye: PLAY, TOURNAMENT, MY SQUAD, MORE.
+- PLAY -> Match Setup khulta hai -> toss chuno -> Start Match.
+- TOURNAMENT -> league tree (International / Indian League) -> team dropdown -> squad -> rules.
+- MY SQUAD -> squad screen, neeche Home button.
+- MORE -> saare options: Team Vs Computer, Leagues, Daily Challenge, Resume Saved Match,
+  Career, Shop, Virtual Life, Profile, Settings, Data & Sources, Feedback. Har ek khulna chahiye.
+- Home pe "Top 10 leaderboard" / "Friend challenges" wale buttons nahi hone chahiye.
+
+## Limitations (v9)
+- Top 10 leaderboard aur Friend challenges ke screens code me hain par home se link nahi
+  hain (guest build me ye kaam ke hi nahi the). Sign-in wale build me inhe wapas link
+  karna ho to Home ke "More" me add ho sakte hain.
+- `sw.js` abhi bhi page me register nahi hota, sirf VERSION v8 -> v9 bump kiya gaya hai.
+- Sounds aur baaki features v8 jaise hi hain, kuch aur nahi badla.
+
 # Blind Cricket test site update (29 Dec 2026, v8)
 
 Files: `index.html` (guest build, no sign-in, no network calls) aur `sw.js` (cache VERSION v7 -> v8).

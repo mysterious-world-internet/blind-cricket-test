@@ -123,7 +123,8 @@ p{max-width:75ch}
 .modal h2{text-align:center}
 @media(max-width:600px){.topbar{padding:0 12px}.screen{margin:12px;padding:17px}.card{padding:16px}.sheet{margin:14px 10px 0;padding:18px}.shots{grid-template-columns:repeat(2,minmax(0,1fr))}.row>*{flex:1 1 145px}.nav button{flex:1 1 110px}.logo-text{font-size:clamp(22px,7vw,30px)}.modal{padding:18px}.grid{grid-template-columns:1fr}}
 textarea{display:block;width:100%;min-height:150px;padding:12px;border-radius:12px;border:2px solid #71ac8c;background:#092821;color:#fff8df;font:inherit;resize:vertical;margin:8px 0 16px}textarea:focus{outline:3px solid #e4bc51;outline-offset:2px}
-@media(max-width:600px){.topbar{height:auto;min-height:70px;flex-wrap:wrap;gap:8px;padding-top:8px;padding-bottom:8px}.tb-left{flex:1 1 140px}.tb-sub{flex-wrap:wrap}.tb-right{flex-shrink:0}.modal{max-height:calc(100vh - 32px);overflow:auto}}.notification-count:not(:empty){display:inline-block;min-width:16px;margin-left:2px;color:#fff2b5;font-size:14px;font-weight:700}</style></head><body>
+@media(max-width:600px){.topbar{height:auto;min-height:70px;flex-wrap:wrap;gap:8px;padding-top:8px;padding-bottom:8px}.tb-left{flex:1 1 140px}.tb-sub{flex-wrap:wrap}.tb-right{flex-shrink:0}.modal{max-height:calc(100vh - 32px);overflow:auto}}.notification-count:not(:empty){display:inline-block;min-width:16px;margin-left:2px;color:#fff2b5;font-size:14px;font-weight:700}.screen .bigbtn{background:#153b33;border:2px solid #7ab797;min-height:64px}.screen .bigbtn b{color:#fff7dc;font-size:17px}.screen .bigbtn span{color:#c7d9d0;font-size:13.5px}.home-actions{margin-bottom:6px}
+</style></head><body>
 <a href="#main" class="skip-link">Skip to main content</a>
 <div id="app"></div>
 <div id="live-gentle" class="sr-only" aria-live="polite" aria-atomic="true"></div>
@@ -2401,14 +2402,52 @@ function homeHandCricket(){
  +(consentCurrent()?'':'<div class="card" role="status"><h2>Privacy notice</h2><p>Please read the privacy notice and agree to how your game data is stored.</p><button data-p="privacy">Read the privacy notice</button></div>')
  +'<div class="logo-wrap"><div class="logo-emoji" aria-hidden="true">BC</div><h1 class="logo-text" style="margin:0">BLIND CRICKET</h1><div class="logo-base"></div></div>'
  +'<div class="sheet"><div class="sheet-handle"></div>'
- +'<button class="contact" data-p="help">Feedback / Query</button>'
- +'<button class="bigbtn" data-p="matchSetup" data-mode="cpu"><b>PLAY VERSUS COMPUTER</b><span>Play versus offline robot</span></button>'
- +'<button class="bigbtn" data-p="teamVsTeam"><b>TEAM VERSUS COMPUTER</b><span>Set up your 11-player squad, then play a computer team</span></button>'
- +'<button class="bigbtn" data-p="leagues"><b>LEAGUES AND POINTS TABLE</b><span>Real competitions, your team, a spoken points table</span></button>'
+ +'<div class="home-actions" role="group" aria-label="Main options">'
+ +'<button class="bigbtn" data-p="matchSetup" data-mode="cpu"><b>PLAY</b><span>Play a match versus the computer</span></button>'
+ +'<button class="bigbtn" data-p="tournaments"><b>TOURNAMENT</b><span>World Cup, Nagesh Trophy and league match list</span></button>'
+ +'<button class="bigbtn" data-p="mySquad"><b>MY SQUAD</b><span>Your squad, playing XI and team matches</span></button>'
+ +'<button class="bigbtn" data-p="more"><b>MORE</b><span>Team Vs Computer, leagues, daily challenge, career, shop and settings</span></button>'
+ +'</div>'
+ +(resumableMatch()?'<p><button type="button" class="secondary" id="resumeHome">Resume Saved Match</button></p>':'')
  +'<div class="badge">Team XI: minimum 4 B1 and 3 B2, maximum 4 B3. B1 bat runs count double.</div>'
- +'<div class="card"><h2>Daily Challenge</h2><p>Score '+dailyTarget(gameDay())+' runs in one 3-over match for '+money(150)+' bonus. '+(player.dailyChallengeDay===gameDay()?'Completed today.':'One reward per day.')+'</p><button id="startDaily" '+(player.dailyChallengeDay===gameDay()?'disabled':'')+'>Start 3-over challenge</button></div>'
- +'<div class="row"><button data-p="leaderboard">Top 10 leaderboard (needs sign in)</button><button data-p="friends">Friend challenges (needs sign in)</button></div>'
- +'<div class="row" style="margin-top:14px">'+(resumableMatch()?'<button class="secondary" id="resumeHome">Resume Saved Match</button>':'<span class="muted">No saved match to resume.</span>')+'<button class="secondary" data-p="tournaments">Tournaments (World Cup, Nagesh Trophy, match list)</button></div>'
+ +'</div>';
+}
+function moreScreen(){
+ const dailyDone=player.dailyChallengeDay===gameDay();
+ const big=(p,title,sub)=>'<button class="bigbtn" data-p="'+p+'"><b>'+title+'</b><span>'+sub+'</span></button>';
+ const matchItems=[
+  big('teamVsTeam','TEAM VERSUS COMPUTER','Set up your 11-player squad, then play a computer team'),
+  big('leagues','LEAGUES AND POINTS TABLE','Real competitions, your team, a spoken points table'),
+  '<button class="bigbtn" id="startDaily" '+(dailyDone?'disabled':'')+'><b>DAILY CHALLENGE</b><span>Score '+dailyTarget(gameDay())+' runs in one 3-over match for '+money(150)+' bonus. '+(dailyDone?'Completed today.':'One reward per day.')+'</span></button>',
+  (resumableMatch()
+   ?'<button class="bigbtn" id="resumeHome"><b>RESUME SAVED MATCH</b><span>Continue your saved match from where you stopped</span></button>'
+   :'<button class="bigbtn" id="resumeHome" disabled><b>RESUME SAVED MATCH</b><span>No saved match to resume.</span></button>'),
+  big('mycollection','MY COLLECTION','Trophies, items and gifts'),
+  big('individualRecords','XI RECORDS','Your team match records'),
+  big('teamCreate','TEAM CREATE','Create or edit your own team'),
+  big('squadPack','SQUAD DATA PACK','Paste or import up to 17 players or a CSV'),
+  ...(player.level>=6?[big('ibplAuction','IBPL AUCTION / OWNER MODE','Auction and team owner mode')]:[]),
+  ...(player.level>=4?[big('coach','COACH PROFILE','Your coach profile')]:[]),
+  big('dashboard','COACH / OWNER DASHBOARD','Shared team dashboard')
+ ];
+ const lifeItems=[
+  big('career','CAREER','Career levels, XP and rewards'),
+  big('shop','SHOP','Buy gear and equipment with game money'),
+  big('life','VIRTUAL LIFE','Virtual life and investments'),
+  big('profile','PROFILE','Your stats, wallet and collection')
+ ];
+ const helpItems=[
+  big('settings','SETTINGS','Sound, commentary and game options'),
+  big('notifications','NOTIFICATIONS','Updates and announcements'),
+  big('dataSources','DATA & SOURCES','Where the teams and player data come from'),
+  big('help','FEEDBACK / QUERY','Send feedback or a question')
+ ];
+ return topBar()+nav()+'<div class="screen"><h1>More</h1>'
+ +'<p class="muted">All other game options in one place.</p>'
+ +'<h2>Match</h2><div class="more-list" role="group" aria-label="Match options">'+matchItems.join('')+'</div>'
+ +'<h2>Career and life</h2><div class="more-list" role="group" aria-label="Career and life options">'+lifeItems.join('')+'</div>'
+ +'<h2>Settings and help</h2><div class="more-list" role="group" aria-label="Settings and help options">'+helpItems.join('')+'</div>'
+ +'<p><button type="button" class="secondary" data-p="home">Back to home</button></p>'
  +'</div>';
 }
 const DATA_SOURCES=[
@@ -2979,6 +3018,7 @@ function mySquadScreen(){
  +'<form id="addPlayerForm" class="row"><input id="pName" aria-label="Player name" placeholder="Player name" required><label>Category<select id="pCat"><option>B1</option><option>B2</option><option>B3</option></select></label><label>Role<select id="pRole"><option>Batter</option><option>Bowler</option><option>All-rounder</option><option>Wicketkeeper</option></select></label><button type="submit">Add Player</button></form>'
  +'<p><button type="button" data-p="squadPack">Squad data pack: paste or import up to 17 names or a CSV</button></p>'
  +'<p><button id="addMeToTeam" type="button" '+(squadDraft.some(p=>p.self)||squadDraft.length>=SQUAD_CAP?'disabled':'')+'>Add me to this team</button></p>'+'<div class="card" style="margin-top:14px">'+(squadDraft.length?squadDraft.map((p,i)=>'<div class="squadrow"><span>'+e(p.name)+(p.cap?' <b>(C)</b>':'')+(p.wk?' <b>(WK)</b>':'')+' <span class="'+(p.cat==="B1"?"b1":"")+'">('+e(p.cat)+', '+e(p.role||'Batter')+')</span></span><button class="danger" data-removeplayer="'+i+'" aria-label="Remove '+e(p.name)+' from squad">Remove</button></div>').join(""):'<p class="muted">No players yet. Add players to your squad.</p>')+'</div>'
+ +'<p style="margin-top:14px"><button type="button" class="secondary" data-p="home">Home</button></p>'
  +'</div>';
 }
 function teamGender(){return matchSetupState.gender==="Women"?"Women":"Men"}
@@ -4664,6 +4704,7 @@ function renderContent(){
  }
  let body;
  if(page==="home")body=homeHandCricket();
+ else if(page==="more")body=moreScreen();
  else if(page==="help")body=helpScreen();
  else if(page==="career")body=careerScreen();
  else if(page==="profile"||page==="mycollection")body=profileScreen();
