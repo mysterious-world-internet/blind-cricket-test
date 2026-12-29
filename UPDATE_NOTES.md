@@ -1,3 +1,35 @@
+# Blind Cricket test site update (29 Dec 2026, v5)
+
+Files: `index.html` (guest build, no sign-in, no network calls) aur `sw.js` (cache VERSION v4 -> v5).
+
+## v5 me kya badla (Tournament wizard)
+1. **Step 1 Choose your league ab collapsible tree menu hai** (pehle flat buttons the):
+   - **International** details: tap karke khulta/band hota hai; andar 7 international tournaments
+     (World Cup 2024, Asia Cup 2026, Women's T20 World Cup 2025, Aus vs Pak women 2025,
+     Blind Ashes 2024, IBSA 2023, World Cup 2018 ODI). Saal ke hisaab se newest pehle.
+   - **Indian League** details: khulne pe saal ke sub-groups (details) — **2027, 2026, 2025, 2024,
+     2020, 2019** (jo saal data me hain, descending). Har saal ke andar us saal ke tournaments
+     (Nagesh Trophy editions, Women's National T20 editions, Samarthanam Cup, Saradiya East Zone,
+     11th State Championship). Season wale saal (2026-27) apne end year (2027) ke group me hain;
+     card pe poora label (2026-27) dikhta hai.
+   - Dono group aur har saal ka group expand/collapse hota hai (native details/summary, screen
+     reader friendly). Khula/band state yaad rehta hai (jab league choose karke screen dobara
+     render hoti hai to group wahi khula rehta hai).
+   - "Fewer than two teams" wala list pehle jaisa alag details me hai.
+2. **Step 2 team ab dropdown (select) me hai** — buttons ki jagah: "Choose your team" dropdown
+   me us league ki saari teams, "-- Select a team --" default. Choose karte hi captain,
+   wicketkeeper aur squad size neeche dikhte hain; team choose hone tak Next disabled.
+3. Baaki flow waisa hi: squad checkboxes (11 players, B1/B2/B3 rule, Auto pick 11) -> rules ->
+   Start -> match list -> ball by ball.
+
+## Test karne ki list (v5)
+- Menu (✉️) -> Tournaments -> Step 1 me "International" pe tap karo: khule/band ho.
+- "Indian League" kholo -> saal ke groups dikhein (2027, 2026, 2025...) -> koi saal kholo ->
+  us saal ke tournaments dikhein -> koi league choose karo -> Next.
+- Step 2 me dropdown kholo, team choose karo (captain/WK/squad info dikhe), Next -> squad ->
+  Auto pick 11 -> Next -> Start.
+- "Back to leagues" se wapas jao: pehle khula group wahi khula mile.
+
 # Blind Cricket test site update (29 Dec 2026, v4)
 
 Files to upload to `mysterious-world-internet/blind-cricket-test` (branch main):

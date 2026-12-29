@@ -2792,9 +2792,11 @@ function coachScreen(){
 }
 /* ==================================================================
    43. TOURNAMENT: LEAGUE, TEAM, SQUAD OF 11, RULES, MATCH LIST, BALL BY BALL
-   Shyam's order (voice note, 29 Dec 2026): choose your league (tap buttons,
-   not a dropdown), press Next, choose your team from that league's teams
-   (buttons), press Next, tick your squad (up to 11 players, checkboxes),
+   Shyam's order (voice note, 29 Dec 2026, updated): choose your league from a
+   collapsible tree menu (International, and Indian League with its years
+   2027, 2026, 2025 ... as expandable sub-groups; every group opens and closes),
+   press Next, choose your team from a dropdown of that league's teams, press
+   Next, tick your squad (up to 11 players, checkboxes),
    press Next, the tournament rules are set up automatically (groups, knockout
    rounds, how many matches), then Start. The tournament screen lists every
    match with "Simulate this match" and "Simulate up to my match", and your
@@ -2810,10 +2812,11 @@ const CUP_XI_CAP=11;
 
 function cupDraftGet(){
  const d=player&&player.cupDraft;
- const base={step:1,leagueIdx:null,team:"",xi:[]};
+ const base={step:1,leagueIdx:null,team:"",xi:[],open:{}};
  if(!d||typeof d!=="object")return {...base};
  const step=[1,2,3,4].includes(Number(d.step))?Number(d.step):1;
- return {...base,...d,step,xi:Array.isArray(d.xi)?d.xi.slice():[]};
+ const open=d.open&&typeof d.open==="object"&&!Array.isArray(d.open)?{...d.open}:{};
+ return {...base,...d,step,open,xi:Array.isArray(d.xi)?d.xi.slice():[]};
 }
 function cupDraftSet(patch){
  const next={...cupDraftGet(),...(patch||{})};
@@ -2840,6 +2843,45 @@ function cupTeamSquadById(c,team){
 }
 function cupLeagues(){
  return leaguePlayable().map(({c,i})=>({idx:i,c,label:leagueLabel(c),teams:tourTeamsOf(c)}));
+}
+
+function cupLeagueYear(c){
+ const raw=String((c&&(c.y||c.e))||"")+" "+String((c&&c.e)||"");
+ const m=raw.match(/(\d{4})(?:\s*[-\u2013\/]\s*(\d{2,4}))?/);
+ if(!m)return "0";
+ let year=Number(m[1]);
+ if(m[2]){
+  let b=Number(m[2]);
+  if(b<100)b=Math.floor(year/100)*100+b;
+  if(b<year)b+=100;
+  year=b;
+ }
+ return String(year);
+}
+function cupLeagueIsIndian(c){
+ const n=String((c&&c.n)||"").toLowerCase();
+ if(/nagesh trophy|samarthanam|women's national t20|saradiya|state cricket championship/.test(n))return true;
+ if(/world cup|asia cup|ashes|ibsa|bilateral/.test(n))return false;
+ return /\bindia\b/.test(String((c&&c.h)||"").toLowerCase());
+}
+function cupLeagueTree(){
+ const all=cupLeagues();
+ const intl=[],byYear={};
+ all.forEach(l=>{
+  if(cupLeagueIsIndian(l.c)){const y=cupLeagueYear(l.c);(byYear[y]=byYear[y]||[]).push(l);}
+  else intl.push(l);
+ });
+ intl.sort((a,b)=>Number(cupLeagueYear(b.c))-Number(cupLeagueYear(a.c))||a.label.localeCompare(b.label));
+ const years=Object.keys(byYear).sort((a,b)=>Number(b)-Number(a));
+ years.forEach(y=>byYear[y].sort((a,b)=>a.label.localeCompare(b.label)));
+ return {intl,years,byYear};
+}
+function cupTreeRemember(key,isOpen){
+ const d=cupDraftGet();
+ const open={...(d.open||{})};
+ open[String(key)]=!!isOpen;
+ player.cupDraft={...d,open};
+ saveLocal();
 }
 function cupFormatFor(c){
  const n=tourTeamsOf(c).length,name=String((c&&c.n)||"").toLowerCase();
@@ -3112,12 +3154,13 @@ function cupPickTeam(name){
  const d=cupDraftGet(),c=cupLeagueByIndex(d.leagueIdx);
  if(!c){cupGoStep(1);return}
  const teams=tourTeamsOf(c);
- if(!teams.includes(String(name||""))){announce("Choose a team from the list first.",true);return}
- cupDraftSet({team:String(name),xi:[]});
+ const val=String(name||"");
+ if(val&&!teams.includes(val)){announce("Choose a team from the list first.",true);return}
+ cupDraftSet({team:val,xi:[]});
  render();
- const btn=Array.from(document.querySelectorAll('[data-cup-team]')).find(b=>b.dataset.cupTeam===String(name));
- if(btn)btn.focus();
- announce("Team chosen: "+name+". Press Next to choose your squad.",true);
+ const sel=document.querySelector('[data-cup-team-select]');
+ if(sel)sel.focus();
+ if(val)announce("Team chosen: "+val+". Press Next to choose your squad.",true);
 }
 function cupToggleXI(name,checked){
  const d=cupDraftGet(),c=cupLeagueByIndex(d.leagueIdx);
@@ -3230,20 +3273,27 @@ function cupQuitTournament(){
 
 /* ---------------- Tournament screens ---------------- */
 function cupStepLeague(){
- const all=cupLeagues();
+ const tree=cupLeagueTree();
  const d=cupDraftGet();
- const men=all.filter(l=>(l.c.g||"Men")==="Men"),women=all.filter(l=>l.c.g==="Women");
+ const activeIdx=d.leagueIdx===null||d.leagueIdx===""?null:String(d.leagueIdx);
  const card=l=>{
   const fmt=cupFormatFor(l.c);
-  const active=String(d.leagueIdx)===String(l.idx);
+  const active=activeIdx===String(l.idx);
   return '<div class="card"><b>'+e(l.label)+'</b>'
-   +'<p class="muted">'+l.teams.length+' teams · '+e(fmt.label)+(l.c.h?' · '+e(l.c.h):'')+'</p>'
+   +'<p class="muted">'+l.teams.length+' teams \u00b7 '+e(fmt.label)+(l.c.h?' \u00b7 '+e(l.c.h):'')+'</p>'
    +'<button type="button" class="'+(active?"":"secondary")+'" data-cup-league="'+l.idx+'" aria-pressed="'+(active?"true":"false")+'" aria-label="Choose league '+e(l.label)+', '+l.teams.length+' teams">'+(active?"Selected: ":"Choose ")+e(l.c.n)+'</button></div>';
  };
- const block=(title,list)=>'<h2>'+title+'</h2>'+(list.length?list.map(card).join(""):'<p class="muted">None in the data yet.</p>');
+ const listHtml=list=>list.length?list.map(card).join(''):'<p class="muted">None in the data yet.</p>';
+ const details=(key,title,count,inner)=>{
+  const open=d.open&&d.open[key]?" open":"";
+  return '<details data-cup-tree="'+e(key)+'"'+open+'><summary style="padding:12px 6px;font-size:18px;cursor:pointer"><b>'+e(title)+' ('+count+' tournament'+(count===1?'':'s')+')</b></summary><div>'+inner+'</div></details>';
+ };
+ const indianTotal=tree.years.reduce((n,y)=>n+tree.byYear[y].length,0);
+ const yearBlocks=tree.years.map(y=>details("year"+y,"Year "+y,tree.byYear[y].length,listHtml(tree.byYear[y]))).join('');
  const none=LEAGUE_DATA.filter(x=>(x.t||[]).length<2);
- return '<p>Step 1: tap the league you want to play. Every real blind-cricket competition in the sheet is here with its edition and teams. Then press Next.</p>'
- +block("Men's competitions",men)+block("Women's competitions",women)
+ return '<p>Step 1: choose the league you want to play. Open International, or Indian League and then its year, tap the league, then press Next.</p>'
+ +details("intl","International",tree.intl.length,listHtml(tree.intl))
+ +details("indian","Indian League",indianTotal,yearBlocks)
  +(none.length?'<details><summary>Competitions in the sheet with fewer than two teams</summary><p class="muted">'+none.map(x=>e(x.n)+' '+e(x.e)).join('; ')+'</p></details>':'')
  +'<div class="row"><button type="button" id="cupNext" '+(d.leagueIdx===null||d.leagueIdx===""?"disabled":"")+'>Next</button></div>'
  +tourOfflineBlock();
@@ -3251,19 +3301,24 @@ function cupStepLeague(){
 function cupStepTeam(entry,team){
  const teams=entry.teams;
  const chosen=String(team||"");
- return '<p>Step 2: '+e(entry.label)+' has '+teams.length+' teams. Tap your team, then press Next.</p>'
- +teams.map(t=>{
-  const ti=tourTeamInfo(entry.c,t);
+ const hasChosen=!!chosen&&teams.includes(chosen);
+ let info="";
+ if(hasChosen){
+  const ti=tourTeamInfo(entry.c,chosen);
   const bits=[];
   if(ti&&ti[1])bits.push("Captain "+ti[1]);
   if(ti&&ti[2])bits.push("Wicketkeeper "+ti[2]);
-  const sq=cupTeamSquad(entry.c,t);
+  const sq=cupTeamSquad(entry.c,chosen);
   if(sq)bits.push(sq.players.length+" players in squad");
-  const active=chosen===t;
-  return '<div class="card"><b>'+e(t)+'</b>'+(bits.length?'<p class="muted">'+e(bits.join(". "))+'</p>':'')
-   +'<button type="button" class="'+(active?"":"secondary")+'" data-cup-team="'+e(t)+'" aria-pressed="'+(active?"true":"false")+'">'+(active?"Selected: ":"Choose ")+e(t)+'</button></div>';
- }).join('')
- +'<div class="row"><button type="button" id="cupNext" '+(chosen&&teams.includes(chosen)?"":"disabled")+'>Next</button><button type="button" class="secondary" data-cup-back="1">Back to leagues</button></div>';
+  info=bits.join(". ");
+ }
+ const opts=teams.map(t=>'<option value="'+e(t)+'"'+(t===chosen?' selected':'')+'>'+e(t)+'</option>').join("");
+ return '<p>Step 2: '+e(entry.label)+' has '+teams.length+' teams. Choose your team from the dropdown, then press Next.</p>'
+ +'<div class="card"><label for="cupTeamSelect"><b>Choose your team</b></label>'
+ +'<select id="cupTeamSelect" data-cup-team-select style="width:100%;padding:12px;font-size:16px;margin-top:8px">'
+ +'<option value=""'+(hasChosen?"":" selected")+'>-- Select a team --</option>'+opts+'</select>'
+ +'<p class="muted" id="cupTeamInfo">'+e(info||"Captain, wicketkeeper and squad size will show here after you choose.")+'</p></div>'
+ +'<div class="row"><button type="button" id="cupNext" '+(hasChosen?"":"disabled")+'>Next</button><button type="button" class="secondary" data-cup-back="1">Back to leagues</button></div>';
 }
 function cupStepSquad(entry,team){
  const sq=cupTeamSquad(entry.c,team);
@@ -4392,6 +4447,9 @@ function bind(){
  document.querySelectorAll("[data-cup-league]").forEach(b=>b.onclick=()=>cupPickLeague(Number(b.dataset.cupLeague)));
  let cupNextBtn=document.getElementById("cupNext");if(cupNextBtn)cupNextBtn.onclick=cupNextStep;
  document.querySelectorAll("[data-cup-team]").forEach(b=>{b.onclick=()=>cupPickTeam(b.dataset.cupTeam)});
+ let cupTeamSel=document.getElementById("cupTeamSelect");
+ if(cupTeamSel)cupTeamSel.onchange=()=>cupPickTeam(cupTeamSel.value);
+ document.querySelectorAll("[data-cup-tree]").forEach(dt=>{dt.ontoggle=()=>cupTreeRemember(dt.dataset.cupTree,dt.open)});
  document.querySelectorAll("[data-cup-back]").forEach(b=>b.onclick=()=>{const step=Number(b.dataset.cupBack)||1;cupGoStep(step,step===1?{leagueIdx:cupDraftGet().leagueIdx}:null)});
  document.querySelectorAll("[data-cup-xi]").forEach(b=>b.onchange=()=>cupToggleXI(b.dataset.cupXi,b.checked));
  let cupAutoBtn=document.getElementById("cupAutoXI");if(cupAutoBtn)cupAutoBtn.onclick=cupAutoXI;
