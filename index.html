@@ -1265,9 +1265,179 @@ function friendsScreen(){
  +'<div class="card" role="status"><h2>'+e(GUEST_FEATURE_MSG)+'</h2><p>A friend challenge sends a score to another player, so it needs an account for both of you.</p></div>'
  +'<div class="row"><button data-p="matchSetup">Play a normal match instead</button><button class="secondary" data-p="home">Home</button></div></div>';
 }
-function downloadMatchSummary(){if(!match?.done)return;const r=match.rewardBreakdown||{};const lines=["Blind Cricket scorecard",new Date().toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}),"Result: "+match.result,"Format: "+matchSetupState.format,"Runs: "+(r.pRuns||0),"Wickets: "+(r.pWkts||0),"Sixes: "+(match.playerBatSixes||0),"Reward: "+money(r.reward||0),"Format salary: "+money(r.matchSalary||0),"Daily challenge bonus: "+money(r.dailyBonus||0),"Achievements: "+(r.newAchievements||[]).map(a=>a.name+" (+₹100)").join(", "),"","If you want to play this game:","https://choudharyshyam5-ctrl.github.io/Blind_cricket/"];
- if(isTeamMode(matchSetupState.mode))lines.push("",...teamScoreLines());else lines.push("","This format uses aggregate player stats; individual XI scorecard is available in Team Vs Team mode.");
- const blob=new Blob([lines.join("\n")+"\n"],{type:"text/plain;charset=utf-8"}),url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download="blind-cricket-scorecard.txt";document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);announce("Scorecard download started.",true);
+/* ---------------- Match downloads (offline, client-side only) ---------------- */
+function oversText(balls){balls=Math.max(0,Number(balls)||0);return Math.floor(balls/6)+"."+(balls%6)}
+function safeFilePart(x){return String(x||"match").replace(/[^a-zA-Z0-9]+/g,"-").replace(/^-+|-+$/g,"").slice(0,50)||"match"}
+function downloadTextFile(name,text){
+ try{
+  const blob=new Blob([String(text).replace(/\r?\n/g,"\r\n")+"\r\n"],{type:"text/plain;charset=utf-8"});
+  const url=URL.createObjectURL(blob),link=document.createElement("a");
+  link.href=url;link.download=name;link.style.display="none";
+  document.body.append(link);link.click();link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+  announce(name+" downloading.",true);return true;
+ }catch(x){announce("Download did not start. Your browser may block file downloads.",true);return false}
+}
+function battingLine(b){
+ return "  "+b.name+(b.cat?" ("+b.cat+(b.role?", "+b.role:"")+")":"")+": "+b.runs+" runs, "+b.balls+" balls"+(b.fours?", "+b.fours+" fours":"")+(b.sixes?", "+b.sixes+" sixes":"")+", "+(b.out?"out":"not out");
+}
+function bowlingLine(b){
+ const balls=b.balls!=null?b.balls:(b.overs||0)*6;
+ return "  "+b.name+(b.cat?" ("+b.cat+(b.role?", "+b.role:"")+")":"")+": "+oversText(balls)+" overs, "+b.runs+" runs, "+b.wickets+" wickets, "+(b.noBalls||0)+" no-balls, "+(b.wides||0)+" wides";
+}
+function scorecardToText(sc){
+ const lines=[];
+ lines.push("BLIND CRICKET SCORECARD");
+ if(sc.competition)lines.push("Tournament: "+sc.competition);
+ if(sc.matchNo!=null)lines.push("Match "+sc.matchNo+(sc.stage?" ("+sc.stage+")":"")+": "+sc.teamA+" vs "+sc.teamB);
+ else if(sc.title)lines.push(sc.title);
+ if(sc.date)lines.push("Date: "+sc.date);
+ if(sc.format)lines.push("Format: "+sc.format);
+ if(sc.toss)lines.push("Toss: "+sc.toss);
+ if(sc.result)lines.push("Result: "+sc.result);
+ if(sc.potm)lines.push("Player of the Match: "+sc.potm);
+ (sc.innings||[]).forEach((inn,idx)=>{
+  lines.push("");
+  lines.push("Innings "+(idx+1)+" - "+inn.team+": "+inn.runs+"/"+inn.wickets+" in "+oversText(inn.balls)+" overs");
+  if(inn.simulated){lines.push("Simulated match: only team totals are recorded for this match.");return}
+  lines.push("Batting");
+  if(inn.batters&&inn.batters.length)inn.batters.forEach(b=>lines.push(battingLine(b)));
+  else lines.push("  Individual batting figures not recorded.");
+  if(inn.extras!=null)lines.push("Extras: "+inn.extras);
+  lines.push("Bowling");
+  if(inn.bowlers&&inn.bowlers.length)inn.bowlers.forEach(b=>lines.push(bowlingLine(b)));
+  else lines.push("  Individual bowling figures not recorded.");
+ });
+ if(sc.note)lines.push("",sc.note);
+ return lines.join("\n");
+}
+function summaryToText(sc,extraLines){
+ const lines=["BLIND CRICKET MATCH SUMMARY"];
+ if(sc.competition)lines.push("Tournament: "+sc.competition);
+ if(sc.matchNo!=null)lines.push("Match "+sc.matchNo+": "+sc.teamA+" vs "+sc.teamB);
+ if(sc.date)lines.push("Date: "+sc.date);
+ if(sc.format)lines.push("Format: "+sc.format);
+ if(sc.toss)lines.push("Toss: "+sc.toss);
+ if(sc.result)lines.push("Result: "+sc.result);
+ (sc.innings||[]).forEach((inn,idx)=>lines.push("Innings "+(idx+1)+" - "+inn.team+": "+inn.runs+"/"+inn.wickets+" in "+oversText(inn.balls)+" overs"));
+ const topBat=(sc.innings||[]).flatMap(inn=>inn.batters||[]).filter(b=>b.runs>0).sort((a,b)=>b.runs-a.runs)[0];
+ const topBowl=(sc.innings||[]).flatMap(inn=>inn.bowlers||[]).filter(b=>b.wickets>0).sort((a,b)=>b.wickets-a.wickets||a.runs-b.runs)[0];
+ if(topBat)lines.push("Top score: "+topBat.name+" "+topBat.runs+" ("+topBat.balls+" balls)");
+ if(topBowl)lines.push("Best bowling: "+topBowl.name+" "+topBowl.wickets+"/"+topBowl.runs);
+ if(sc.potm)lines.push("Player of the Match: "+sc.potm);
+ if(extraLines&&extraLines.length)lines.push("",...extraLines);
+ lines.push("","Generated offline by Blind Cricket Pro Ultimate. No internet was used.","If you want to play this game:","https://choudharyshyam5-ctrl.github.io/Blind_cricket/");
+ return lines.join("\n");
+}
+function tossTextFromMatch(m){
+ if(!m||!m.tossResult)return "Not recorded.";
+ return "You "+(m.tossResult.won?"won":"lost")+" the toss. "+(m.battingFirst==="player"?"You batted first.":opponentLabel(m.opponentTeam||"Computer")+" batted first.");
+}
+function resultText(m){
+ if(m.result==="QUIT")return "You quit the match.";
+ if(m.result==="DRAW")return "Match drawn.";
+ if(m.result==="WIN")return "You won by "+Math.max(0,(m.playerTotal||0)-(m.aiTotal||0))+" runs.";
+ return "You lost by "+Math.max(0,(m.aiTotal||0)-(m.playerTotal||0))+" runs.";
+}
+function teamMatchScorecard(m,label){
+ const ts=m.teamScore||{},meta=label||{};
+ const innings=(ts.innings||[]).map(inn=>({
+  team:inn.side==="player"?"Your playing XI":opponentLabel(m.opponentTeam)+" XI",
+  runs:inn.score,wickets:inn.wickets,balls:inn.balls,extras:inn.extras,
+  batters:(inn.batters||[]).map(b=>({name:b.name,cat:b.cat,role:b.role,runs:b.runs,balls:b.balls,fours:b.fours,sixes:b.sixes,out:b.out})),
+  bowlers:(inn.bowlers||[]).map(b=>({name:b.name,cat:b.cat,role:b.role,balls:b.balls,runs:b.runs,wickets:b.wickets,noBalls:b.noBalls||0,wides:b.wides||0}))
+ }));
+ return {
+  title:meta.title||"Blind Cricket match",competition:meta.competition||"",matchNo:meta.matchNo,stage:meta.stage,
+  teamA:meta.teamA||"Your playing XI",teamB:meta.teamB||(m.opponentTeam?opponentLabel(m.opponentTeam)+" XI":"Computer"),
+  date:meta.date||new Date().toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}),
+  format:meta.format||(matchSetupState.format+", "+matchSetupState.overs+" overs"),
+  toss:meta.toss||tossTextFromMatch(m),result:meta.result||resultText(m),potm:m.potmName||"",
+  innings,note:meta.note||""
+ };
+}
+function normalMatchScorecard(){
+ if(isTeamMode(matchSetupState.mode))return teamMatchScorecard(match,{teamA:"Your playing XI",teamB:opponentLabel(match.opponentTeam)+" XI"});
+ const ps=match.sides?.player||{},as=match.sides?.ai||{};
+ const pName=player.name||"You";
+ return {
+  title:"Blind Cricket match",teamA:pName,teamB:"Computer",
+  date:new Date().toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}),
+  format:matchSetupState.format+", "+matchSetupState.overs+" overs",
+  toss:tossTextFromMatch(match),result:resultText(match),potm:match.potmName||"",
+  innings:[
+   {team:pName,runs:match.playerTotal||0,wickets:ps.runs===match.playerTotal?(ps.wickets||0):0,balls:ps.runs===match.playerTotal?(ps.balls||0):0,extras:null,
+    batters:[{name:pName,cat:player.blindCategory||"",role:player.role||"",runs:match.playerBatRuns||0,balls:match.playerBallsFaced||0,fours:match.playerBatFours||0,sixes:match.playerBatSixes||0,out:false}],bowlers:[]},
+   {team:"Computer",runs:match.aiTotal||0,wickets:as.runs===match.aiTotal?(as.wickets||0):0,balls:as.runs===match.aiTotal?(as.balls||0):0,extras:null,
+    batters:[],bowlers:[{name:pName,cat:player.blindCategory||"",role:player.role||"",balls:match.playerBallsBowled||0,runs:match.playerRunsConceded||0,wickets:match.playerBowlWickets||0,noBalls:0,wides:0}]}
+  ],
+  note:"This format uses aggregate player stats; a full individual batting and bowling scorecard is recorded in Team matches and ball by ball tournament matches."
+ };
+}
+function normalExtraSummaryLines(){
+ const r=match?.rewardBreakdown||{};
+ return ["Runs: "+(r.pRuns||0),"Wickets: "+(r.pWkts||0),"Sixes: "+(match?.playerBatSixes||0),"Reward: "+money(r.reward||0),"Format salary: "+money(match?.matchSalary||0),"Daily challenge bonus: "+money(r.dailyBonus||0),"Achievements: "+((r.newAchievements||[]).map(a=>a.name+" (+₹100)").join(", ")||"none")];
+}
+function bblScorecard(s){
+ const c=cupGet();
+ const toss=s.toss?("Coin: "+(s.toss.coin==="H"?"Heads":"Tails")+". "+((s.toss.winner==="user")?"You":s.oppTeam)+" won the toss and chose to "+(s.toss.choice==="bat"?"bat first":"bowl first")+"."):"Not recorded.";
+ return {
+  competition:c?c.label:"",matchNo:s.fixtureNo,stage:s.fixtureStage,teamA:s.myTeam,teamB:s.oppTeam,
+  date:s.finishedAt?new Date(s.finishedAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):new Date().toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}),
+  format:s.overs+" overs a side",toss,result:s.text,potm:"",
+  innings:(s.inningsData||[]).map(inn=>({team:inn.team,runs:inn.runs,wickets:inn.wickets,balls:inn.balls,extras:inn.extras,batters:inn.batters,bowlers:inn.bowlers,simulated:false})),
+  note:""
+ };
+}
+function cupFixtureScorecard(c,f){
+ if(f.result&&f.result.scorecard)return f.result.scorecard;
+ const r=f.result||{};
+ return {
+  competition:c.label,matchNo:f.no,stage:f.stage,teamA:f.a,teamB:f.b,
+  date:r.simulated?"Simulated":(r.playedAt?new Date(r.playedAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):"Not recorded"),
+  format:c.overs+" overs a side",
+  toss:r.simulated?"Simulated match.":"Not recorded.",
+  result:!f.result?"Not played yet.":(r.tie&&!r.winner?"Match tied.":(r.winner?r.winner+" won.":"Result recorded.")),
+  innings:f.result?[
+   {team:f.a,runs:r.aR||0,wickets:r.aW||0,balls:r.aB||0,simulated:!!r.simulated},
+   {team:f.b,runs:r.bR||0,wickets:r.bW||0,balls:r.bB||0,simulated:!!r.simulated}
+  ]:[],
+  note:r.simulated?"Simulated match: only team totals are recorded. Play the match ball by ball for a full batting and bowling scorecard.":"Individual batting and bowling figures were not stored for this older match; team totals are shown."
+ };
+}
+function cupAllScorecardsText(c){
+ const parts=["BLIND CRICKET TOURNAMENT SCORECARDS","Tournament: "+c.label,"Your team: "+c.myTeam+" | Format: "+c.fmt.label+" | Overs: "+c.overs,"Matches: "+c.fixtures.length+" | Champion: "+(c.champion||"not decided yet")];
+ c.fixtures.forEach(f=>{
+  parts.push("","================================================","");
+  parts.push(scorecardToText(cupFixtureScorecard(c,f)));
+ });
+ return parts.join("\n");
+}
+function downloadMatchSummary(){if(!match?.done)return;const sc=normalMatchScorecard();downloadTextFile("blind-cricket-summary.txt",summaryToText(sc,normalExtraSummaryLines()));}
+function downloadMatchScorecard(){if(!match?.done)return;const sc=normalMatchScorecard();downloadTextFile("blind-cricket-scorecard.txt",scorecardToText(sc));}
+function downloadMatchAll(){
+ if(!match?.done)return;
+ const c=cupGet();
+ if(c)return downloadTextFile("blind-cricket-tournament-"+safeFilePart(c.label)+"-all-scorecards.txt",cupAllScorecardsText(c));
+ const sc=normalMatchScorecard();
+ downloadTextFile("blind-cricket-all.txt",summaryToText(sc,normalExtraSummaryLines())+"\n\n================================================\n\n"+scorecardToText(sc));
+}
+function downloadBblSummary(){const s=bblGet();if(!s||!s.result)return;downloadTextFile("blind-cricket-match-"+s.fixtureNo+"-summary.txt",summaryToText(bblScorecard(s)));}
+function downloadBblScorecard(){const s=bblGet();if(!s||!s.result)return;downloadTextFile("blind-cricket-match-"+s.fixtureNo+"-scorecard.txt",scorecardToText(bblScorecard(s)));}
+function downloadBblAll(){
+ const s=bblGet();if(!s||!s.result)return;
+ const c=cupGet();
+ if(c)return downloadTextFile("blind-cricket-tournament-"+safeFilePart(c.label)+"-all-scorecards.txt",cupAllScorecardsText(c));
+ downloadTextFile("blind-cricket-match-"+s.fixtureNo+"-all.txt",summaryToText(bblScorecard(s))+"\n\n================================================\n\n"+scorecardToText(bblScorecard(s)));
+}
+function downloadCupAll(){
+ const c=cupGet();if(!c)return;
+ downloadTextFile("blind-cricket-tournament-"+safeFilePart(c.label)+"-all-scorecards.txt",cupAllScorecardsText(c));
+}
+function downloadCupFixtureScorecard(no){
+ const c=cupGet();if(!c)return;
+ const f=cupFixtureByNo(c,Number(no));if(!f)return;
+ downloadTextFile("blind-cricket-match-"+f.no+"-scorecard.txt",scorecardToText(cupFixtureScorecard(c,f)));
 }
 /* ==================================================================
    MATCH ENGINE: SHOT_TABLE / DELIVERY_TABLE / weightedPick
@@ -1279,19 +1449,35 @@ const SHOT_TABLE={
  double:{runs:2,outChance:.07},three:{runs:3,outChance:.07},
  four:{runs:4,outChance:.09},five:{runs:5,outChance:.10},six:{runs:6,outChance:.10}
 };
+// Blind cricket bowling (WBCC playing rules, verified 29 Dec 2026):
+// all bowling is underarm, the ball must bounce at least once before the
+// batting crease, a full toss (no bounce) is a no ball, and there are no
+// bouncers. A high bounce above the red line at a B1 batter is a no ball.
+// A wide follows normal cricket: 1 extra run and the ball is bowled again.
+const BLIND_BOWL_RULE_NOTE="Blind cricket bowling (WBCC rules): every ball is bowled underarm with the arm below shoulder height and must bounce at least once before the batting crease. A full toss with no bounce is a no ball: 1 extra run and the ball is bowled again. A high bounce above the red line at a B1 (totally blind) batter is a no ball. There are no bouncers in blind cricket. A wide gives 1 extra run and the ball is bowled again.";
 const DELIVERY_TABLE={
- straight:[{wkt:0,r:0,w:.38},{wkt:0,r:1,w:.36},{wkt:0,r:4,w:.18},{wkt:1,r:0,w:.08}],
- yorker:[{wkt:1,r:0,w:.12},{wkt:0,r:0,w:.38},{wkt:0,r:1,w:.26},{wkt:0,r:4,w:.18},{wkt:0,r:0,nb:true,w:.06}],
- bouncer:[{wkt:1,r:0,w:.09},{wkt:0,r:0,w:.30},{wkt:0,r:1,w:.24},{wkt:0,r:6,w:.15},{wkt:0,r:4,w:.12},{wkt:0,r:0,nb:true,w:.10}],
- spin:[{wkt:1,r:0,w:.10},{wkt:0,r:0,w:.36},{wkt:0,r:1,w:.30},{wkt:0,r:4,w:.16},{wkt:0,r:6,w:.08}],
+ bounce:[{wkt:0,r:0,w:.34},{wkt:0,r:1,w:.34},{wkt:0,r:2,w:.06},{wkt:0,r:4,w:.19},{wkt:1,r:0,w:.07}],
+ skid:[{wkt:0,r:0,w:.40},{wkt:0,r:1,w:.30},{wkt:0,r:2,w:.04},{wkt:0,r:4,w:.16},{wkt:1,r:0,w:.10}],
+ loop:[{wkt:0,r:0,w:.24},{wkt:0,r:1,w:.30},{wkt:0,r:2,w:.07},{wkt:0,r:4,w:.20},{wkt:0,r:6,w:.09},{wkt:1,r:0,w:.10}],
+ high:[{wkt:0,r:0,w:.30},{wkt:0,r:1,w:.26},{wkt:0,r:2,w:.08},{wkt:0,r:4,w:.18},{wkt:0,r:6,w:.05},{wkt:1,r:0,w:.13}],
+ fulltoss:[{wkt:0,r:0,nb:true,nbReason:"fulltoss",w:1}],
+ wide:[{wkt:0,r:0,wd:true,w:1}],
 };
+const DELIVERY_LABELS={bounce:"Underarm bounce (good length)",skid:"Low skid (fast underarm)",loop:"Flighted loop (slow underarm)",high:"High bounce (no ball to a B1 batter)",fulltoss:"Full toss (no ball)",wide:"Wide"};
+function deliveryResult(deliveryKey,strikerCat){
+ const key=DELIVERY_TABLE[deliveryKey]?deliveryKey:"bounce";
+ if(key==="high"&&String(strikerCat||"").trim().startsWith("B1"))return {wkt:0,r:0,nb:true,nbReason:"high-b1"};
+ if(key==="fulltoss")return {wkt:0,r:0,nb:true,nbReason:"fulltoss"};
+ if(key==="wide")return {wkt:0,r:0,wd:true};
+ return playerBowls(key);
+}
 function weightedPick(table){
  let tot=table.reduce((a,x)=>a+x.w,0),r=Math.random()*tot,acc=0;
  for(const x of table){acc+=x.w;if(r<=acc)return x}
  return table[table.length-1];
 }
 function playerBats(shotKey){const shot=SHOT_TABLE[shotKey]||SHOT_TABLE.single;return Math.random()<shot.outChance*gearOutMult()?{out:1,r:0}:{out:0,r:shot.runs,four:shot.runs===4,six:shot.runs===6}}
-function playerBowls(deliveryKey){return weightedPick(DELIVERY_TABLE[deliveryKey]||DELIVERY_TABLE.straight)}
+function playerBowls(deliveryKey){return weightedPick(DELIVERY_TABLE[deliveryKey]||DELIVERY_TABLE.bounce)}
 function tossCall(call){return Math.random()<.5?"H":"T"}
 
 function newInningsState(){return{runs:0,wickets:0,balls:0,fours:0,sixes:0}}
@@ -1357,7 +1543,7 @@ function teamChoicePending(){return !!match&&!match.done&&isTeamMode(matchSetupS
 function teamBatterRecord(index){return match?.teamScore?.batters?.[index]}
 function teamBowlerRecord(index){return match?.teamScore?.bowlers?.[index]}
 function statBatter(p){return{id:p.id||p.name,name:p.name,cat:p.cat||"not assigned",role:p.role||"Computer",runs:0,balls:0,fours:0,sixes:0,out:false}}
-function statBowler(p){return{id:p.id||p.name,name:p.name,role:p.role||"Computer",balls:0,runs:0,wickets:0,noBalls:0,overs:0}}
+function statBowler(p){return{id:p.id||p.name,name:p.name,role:p.role||"Computer",balls:0,runs:0,wickets:0,noBalls:0,wides:0,overs:0}}
 function initTeamScore(){
  const t=match.teamBatting,opponentId=match.opponentTeam;
  const sq=BLIND_BY_ID[opponentId];
@@ -1426,11 +1612,12 @@ function recordTeamBattingBall(physical,credited,index,out=false){
 function recordTeamBowlingBall(result){
  const t=match.teamBowling,idx=t?.selected,r=teamBowlerRecord(idx),opp=match.teamScore?.opponent;
  if(!r||!opp)return;
- const runs=result.nb?1:(result.wkt?0:result.r||0),inn=currentInnings();
- r.runs+=runs;if(result.wkt)r.wickets++;if(result.nb)r.noBalls++;else r.balls++;
+ const illegal=!!(result.nb||result.wd);
+ const runs=illegal?1:(result.wkt?0:result.r||0),inn=currentInnings();
+ r.runs+=runs;if(result.wkt)r.wickets++;if(result.nb)r.noBalls++;if(result.wd)r.wides=(r.wides||0)+1;if(!illegal)r.balls++;
  const b=opp.batters[opp.striker];
- if(b){b.balls+=result.nb?0:1;b.runs+=result.nb?0:runs;if(result.r===4)b.fours++;if(result.r===6)b.sixes++;if(result.wkt){b.out=true;opp.fallen.push(opp.striker);opp.striker=opp.next<opp.batters.length?opp.next++:null;opp.partnership=0;opp.partnershipId++}else if(!result.nb&&runs%2===1)[opp.striker,opp.nonStriker]=[opp.nonStriker,opp.striker]}
- if(!result.nb&&inn.balls%6===0){r.overs++;if(match.teamBatting.lineup[idx]?.cat==="B1")t.b1Overs=(t.b1Overs||0)+1;t.lastOver=idx;t.selected=null;matchPromptFocusPending=true;if(opp.striker!=null)[opp.striker,opp.nonStriker]=[opp.nonStriker,opp.striker]}
+ if(b){b.balls+=illegal?0:1;b.runs+=illegal?0:runs;if(result.r===4)b.fours++;if(result.r===6)b.sixes++;if(result.wkt){b.out=true;opp.fallen.push(opp.striker);opp.striker=opp.next<opp.batters.length?opp.next++:null;opp.partnership=0;opp.partnershipId++}else if(!illegal&&runs%2===1)[opp.striker,opp.nonStriker]=[opp.nonStriker,opp.striker]}
+ if(!illegal&&inn.balls%6===0){r.overs++;if(match.teamBatting.lineup[idx]?.cat==="B1")t.b1Overs=(t.b1Overs||0)+1;t.lastOver=idx;t.selected=null;matchPromptFocusPending=true;if(opp.striker!=null)[opp.striker,opp.nonStriker]=[opp.nonStriker,opp.striker]}
 }
 function recordComputerBowlingBall(physical,credited,out){
  const opp=match.teamScore?.opponent;if(!opp)return;
@@ -1456,7 +1643,7 @@ function teamScoreLines(){
  if(!match?.teamScore)return ["Individual scorecard not recorded for this older match."];
  const ts=match.teamScore,innings=ts.innings||[];
  const bats=(rows)=>rows.map(r=>`${r.name} (${r.cat}; ${r.role}): ${r.runs} runs, ${r.balls} balls, ${r.fours} fours, ${r.sixes} sixes, ${r.out?"out":"not out"}`);
- const bowls=(rows)=>rows.map(r=>`${r.name}: ${Math.floor(r.balls/6)}.${r.balls%6} overs, ${r.runs} runs conceded, ${r.wickets} wickets, ${r.noBalls} no-balls`);
+ const bowls=(rows)=>rows.map(r=>`${r.name}: ${Math.floor(r.balls/6)}.${r.balls%6} overs, ${r.runs} runs conceded, ${r.wickets} wickets, ${r.noBalls} no-balls, ${r.wides||0} wides`);
  const lines=[];
  for(const inn of innings){
   const name=inn.side==="player"?"Your playing XI":opponentLabel(match.opponentTeam)+" XI (computer)";
@@ -1520,7 +1707,7 @@ function startMatch(){
  if(userWinsToss){battingFirst="player";announce("You won the toss. Choose to bat or bowl first.",true)}
  else{battingFirst=Math.random()<.5?"player":"ai";announce("You lost the toss. "+(battingFirst==="player"?"The opponent chose to bowl — you bat first.":"The opponent chose to bat first."),true)}
  match={
-  id:safeMatchId(),teamId:isTeamMode()?player.teamId:null,careerStatsBefore:captureMatchStats(player),awaitingTossChoice:userWinsToss,overs:m.overs,wicketsLimit:wicketsLimit(),innings:1,maxInnings:m.innings==="test"?4:2,
+  id:safeMatchId(),teamId:isTeamMode()?player.teamId:null,careerStatsBefore:captureMatchStats(player),awaitingTossChoice:userWinsToss,tossResult:{call:m.toss||null,coin:t,won:userWinsToss},overs:m.overs,wicketsLimit:wicketsLimit(),innings:1,maxInnings:m.innings==="test"?4:2,
   battingFirst,current:battingFirst,opponentTeam,
   sides:{player:newInningsState(),ai:newInningsState()},
   playerTotal:0,aiTotal:0,testBallsUsed:0,testInnings:[],awaitingFollowOn:false,
@@ -1645,17 +1832,19 @@ function doPlayerBowl(deliveryKey){
  if(ballLocked())return;
  ballLockUntil=Date.now()+BALL_LOCK_MS;
  let inn=currentInnings();
- let res=playerBowls(deliveryKey);
-  inn.balls++;if(isTest())match.testBallsUsed++;
- if(!res.nb)match.playerBallsBowled++;
- const onFreeHit=isTeamMode(matchSetupState.mode)&&!!match.teamBowling?.freeHitPending;
- if(onFreeHit)announce("Free hit delivery. Shot result will follow.",true);
- if(onFreeHit&&res.wkt){res={...res,wkt:0,r:0}} // simplified free hit: no ordinary wicket
+ const opp=isTeamMode(matchSetupState.mode)?match.teamScore?.opponent:null;
+ const strikerCat=opp&&opp.batters&&opp.batters[opp.striker]?(opp.batters[opp.striker].cat||""):"";
+ let res=deliveryResult(deliveryKey,strikerCat);
+ inn.balls++;if(isTest())match.testBallsUsed++;
+ const illegal=!!(res.nb||res.wd);
+ if(!illegal)match.playerBallsBowled++;
  if(isTeamMode(matchSetupState.mode))recordTeamBowlingBall(res);
- if(isTeamMode(matchSetupState.mode)&&match.teamBowling)match.teamBowling.freeHitPending=!!res.nb;
- if(res.nb){
+ if(isTeamMode(matchSetupState.mode)&&match.teamBowling)match.teamBowling.freeHitPending=false;
+ if(illegal){
   inn.balls--;if(isTest())match.testBallsUsed--;
-  match.text="No ball! One extra run; the delivery does not count.";inn.runs+=1;match.playerRunsConceded+=1;playClip("noball");
+  const why=res.wd?"Wide":res.nbReason==="fulltoss"?"No ball, full toss without a bounce":res.nbReason==="high-b1"?"No ball, high bounce above the red line to a B1 batter":"No ball";
+  match.text=why+"! One extra run; the ball is bowled again.";inn.runs+=1;match.playerRunsConceded+=1;
+  if(res.nb)playClip("noball");
   match.bowlWicketStreak=0;
  }else if(res.wkt){
   inn.wickets++;match.playerBowlWickets++;match.bowlWicketStreak++;
@@ -2657,11 +2846,13 @@ function matchScreen(){
    +'</div>';
  }else{
   controls='<h2>Choose Your Delivery</h2><div class="shots">'
-   +'<button data-ball="straight" aria-keyshortcuts="Alt+1">Straight</button>'
-   +'<button data-ball="yorker" aria-keyshortcuts="Alt+2">Yorker</button>'
-   +'<button data-ball="bouncer" aria-keyshortcuts="Alt+3">Bouncer</button>'
-   +'<button data-ball="spin" aria-keyshortcuts="Alt+4">Spin</button>'
-   +'</div>';
+   +'<button data-ball="bounce" aria-keyshortcuts="Alt+1" aria-label="Underarm bounce, good length, legal delivery">Underarm bounce</button>'
+   +'<button data-ball="skid" aria-keyshortcuts="Alt+2" aria-label="Low skid, fast underarm, legal delivery">Low skid</button>'
+   +'<button data-ball="loop" aria-keyshortcuts="Alt+3" aria-label="Flighted loop, slow underarm, legal delivery">Flighted loop</button>'
+   +'<button data-ball="high" aria-keyshortcuts="Alt+4" aria-label="High bounce, no ball if the batter is B1">High bounce (no ball to B1)</button>'
+   +'<button data-ball="fulltoss" aria-keyshortcuts="Alt+5" aria-label="Full toss with no bounce, a no ball">Full toss (no ball)</button>'
+   +'<button data-ball="wide" aria-keyshortcuts="Alt+6" aria-label="Wide, one extra run">Wide</button>'
+   +'</div><p class="muted" id="bowlRuleNote">'+e(BLIND_BOWL_RULE_NOTE)+'</p>';
  }
  return topBar()+'<div class="screen"><h1 id="matchHeading" tabindex="-1">🏏 '+(side==="player"?"You Are Batting":"You Are Bowling")+'</h1><button id="matchBgmToggle" type="button" aria-pressed="'+(player.settings.bgm?'true':'false')+'">Background music '+(player.settings.bgm?'on':'off')+'</button><label>Background music volume (0 to 100 percent)<input id="matchBgmVolume" type="range" min="0" max="1" step=".05" value="'+(player.settings.bgmVolume??.25)+'"></label>'+header+teamStatus+commentary+simPanelHtml()+'<div id="matchActions">'+controls+'</div>'+keyboardHelpPanel()+
  (isTest()?'<button id="testSituationBtn" type="button" class="secondary" aria-keyshortcuts="Alt+T">Match situation</button> ':'')+(testCanDeclare()?'<button id="declareTest" class="secondary" aria-label="Declare this Test innings after at least one over">Declare innings</button>':'')+'<div class="log" style="margin-top:14px">'+match.log.map(l=>'<div class="tag" style="display:block;margin:4px 0">'+e(l)+'</div>').join("")+'</div><button class="secondary" id="quitMatchBtn" style="margin-top:14px">Quit Match</button></div>';
@@ -2717,7 +2908,10 @@ function resultPopup(){
  +(isTeamMode(matchSetupState.mode)?'<details style="text-align:left;max-height:36vh;overflow:auto"><summary>Full scorecard for both XIs</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.5 system-ui">'+e(teamScoreLines().join('\n'))+'</pre></details>':'')
  +'<p>New Balance: <b>'+money(r.newBalance)+'</b></p>'
  +(match.friendChallengeId&&pendingFriendId?'<button type="button" id="retryFriendScore">Retry friend score submission</button>':'')
- +'<button type="button" id="downloadSummary">Download Scorecard (.txt)</button><button id="continueBtn" style="margin-top:10px;width:100%">Continue</button>'
+ +'<div class="row"><button type="button" id="downloadSummary">Download summary</button>'
+ +'<button type="button" id="downloadScorecardBtn">Download scorecard</button>'
+ +'<button type="button" class="secondary" id="downloadAllBtn">Download all</button></div>'
+ +'<button id="continueBtn" style="margin-top:10px;width:100%">Continue</button>'
  +'</div></div>';
 }
 
@@ -3057,13 +3251,13 @@ function cupSimFixture(c,f){
  if(sa.r===sb.r)sb.r++;
  f.result={aR:sa.r,aB:sa.b,aW:sa.w,bR:sb.r,bB:sb.b,bW:sb.w,winner:sa.r>sb.r?f.a:f.b,tie:false,simulated:true};
 }
-function cupFinishFixture(c,f,scoreOf){
+function cupFinishFixture(c,f,scoreOf,scorecard){
  const a=scoreOf(f.a),b=scoreOf(f.b);
  if(!a||!b)return;
  const tie=a.r===b.r;
  let winner=tie?null:(a.r>b.r?f.a:f.b);
  if(tie&&f.ko)winner=f.a;
- f.result={aR:a.r,aB:a.b,aW:a.w,bR:b.r,bB:b.b,bW:b.w,winner,tie,simulated:false};
+ f.result={aR:a.r,aB:a.b,aW:a.w,bR:b.r,bB:b.b,bW:b.w,winner,tie,simulated:false,scorecard:scorecard||null};
  cupAdvance(c);saveLocal();pushCloud();
 }
 function cupNextMine(c){
@@ -3397,7 +3591,7 @@ function cupFixtureRow(c,f){
  }else res="Not played yet.";
  return '<div class="card" style="padding:10px;margin:6px 0"><b>Match '+f.no+': '+e(f.a)+' vs '+e(f.b)+'</b>'+(mine?' <span class="badge">Your match</span>':'')
   +'<p>'+res+'</p>'
-  +(r?'':'<div class="row"><button type="button" class="secondary" data-cup-sim="'+f.no+'">Simulate this match</button>'+(mine?'<button type="button" data-cup-bbl="'+f.no+'">Play ball by ball</button>':'')+'</div>')+'</div>';
+  +(r?'<div class="row"><button type="button" class="secondary" data-cup-sc="'+f.no+'">Download scorecard</button></div>':'<div class="row"><button type="button" class="secondary" data-cup-sim="'+f.no+'">Simulate this match</button>'+(mine?'<button type="button" data-cup-bbl="'+f.no+'">Play ball by ball</button>':'')+'</div>')+'</div>';
 }
 function cupFixturesHtml(c){
  const stages=[];
@@ -3434,6 +3628,7 @@ function cupHubScreen(){
  +(c.status==="active"&&next?'<button type="button" class="secondary" id="cupSimRest">Simulate all remaining matches</button>':'')
  +(c.status==="active"?'<button type="button" class="danger" id="cupQuit">Close this tournament</button>':'<button type="button" id="cupNewTournament">Start a new tournament</button>')
  +'</div>'
+ +'<div class="row"><button type="button" id="cupDownloadAll">Download all match scorecards</button></div>'
  +cupTableHtml(c)
  +'<h2>Match list</h2><p class="muted">Every match in order. Your match can be played ball by ball or simulated.</p>'
  +cupFixturesHtml(c)
@@ -3554,6 +3749,8 @@ function bblNewInningsState(s){
  s.bowlerBalls=Array(bblBowlXI(s).length).fill(0);
  s.bowlerRuns=Array(bblBowlXI(s).length).fill(0);
  s.bowlerWkts=Array(bblBowlXI(s).length).fill(0);
+ s.bowlerNoBalls=Array(bblBowlXI(s).length).fill(0);
+ s.bowlerWides=Array(bblBowlXI(s).length).fill(0);
  s.bowlerIdx=null;s.lastOverBowler=null;s.b1Overs=0;s.thisOver=[];s.overEndPending=false;
 }
 function bblStartInnings(s){
@@ -3562,6 +3759,8 @@ function bblStartInnings(s){
  s.bowlerBalls=Array(bblBowlXI(s).length).fill(0);
  s.bowlerRuns=Array(bblBowlXI(s).length).fill(0);
  s.bowlerWkts=Array(bblBowlXI(s).length).fill(0);
+ s.bowlerNoBalls=Array(bblBowlXI(s).length).fill(0);
+ s.bowlerWides=Array(bblBowlXI(s).length).fill(0);
  if(s.batting==="user"){
   s.step="striker";
   s.text="Choose your striker from the dropdown.";
@@ -3589,7 +3788,7 @@ function bblStartFixture(f){
   batting:"user",target:null,innings:1,firstScore:null,
   score:{runs:0,wickets:0,balls:0,fours:0,sixes:0},
   striker:null,nonStriker:null,out:[],bowlerIdx:null,bowlerOvers:[],b1Overs:0,lastOverBowler:null,thisOver:[],
-  text:"Toss time. Call heads or tails.",log:[],overEndPending:false,result:null
+  text:"Toss time. Call heads or tails.",log:[],overEndPending:false,result:null,inningsData:[],finishedAt:null
  };
  while(s.myXI.length<11)s.myXI.push({name:"Player "+(s.myXI.length+1),cat:"B3",role:"",cap:false,wk:false});
  bblSet(s);
@@ -3754,14 +3953,18 @@ function bblDeliver(deliveryKey){
  const xi=bblXIFor(s);
  const bat=xi[s.striker];
  const bw=bblBowlXI(s)[s.bowlerIdx];
- const res=playerBowls(deliveryKey);
- let out=false;
- if(res.nb){
+ const res=deliveryResult(deliveryKey,bat&&bat.cat);
+ const illegal=!!(res.nb||res.wd);
+ if(illegal){
   s.score.runs+=1;s.bowlerRuns[s.bowlerIdx]=(s.bowlerRuns[s.bowlerIdx]||0)+1;
-  s.text="No ball! One extra run; the delivery does not count. Score "+s.score.runs+"/"+s.score.wickets+".";
-  bblLog(s,"No ball, 1 extra run");
+  if(res.nb)s.bowlerNoBalls[s.bowlerIdx]=(s.bowlerNoBalls[s.bowlerIdx]||0)+1;
+  if(res.wd)s.bowlerWides[s.bowlerIdx]=(s.bowlerWides[s.bowlerIdx]||0)+1;
+  const why=res.wd?"Wide":res.nbReason==="fulltoss"?"No ball, full toss without a bounce":res.nbReason==="high-b1"?"No ball, high bounce above the red line to a B1 batter":"No ball";
+  s.text=why+"! One extra run; the ball is bowled again. Score "+s.score.runs+"/"+s.score.wickets+".";
+  bblLog(s,why+", 1 extra run");
   bblSet(s);render();announce(s.text,true);return;
  }
+ let out=false;
  s.score.balls++;s.bowlerBalls[s.bowlerIdx]=(s.bowlerBalls[s.bowlerIdx]||0)+1;
  s.batBalls[s.striker]=(s.batBalls[s.striker]||0)+1;
  if(res.wkt){
@@ -3783,7 +3986,15 @@ function bblDeliver(deliveryKey){
  }
  bblAfterBall(s,out);
 }
+function bblInningsSnapshot(s){
+ const xi=bblXIFor(s),bxi=bblBowlXI(s);
+ const batters=xi.map((p,i)=>({name:p.name,cat:p.cat||"",role:blindRoleLabel(p.role),runs:s.batRuns?.[i]||0,balls:s.batBalls?.[i]||0,out:(s.out||[]).includes(i)}));
+ const bowlers=bxi.map((p,i)=>({name:p.name,cat:p.cat||"",role:blindRoleLabel(p.role),balls:s.bowlerBalls?.[i]||0,runs:s.bowlerRuns?.[i]||0,wickets:s.bowlerWkts?.[i]||0,noBalls:s.bowlerNoBalls?.[i]||0,wides:s.bowlerWides?.[i]||0}));
+ const batRuns=batters.reduce((n,b)=>n+b.runs,0);
+ return {batting:s.batting,team:s.batting==="user"?s.myTeam:s.oppTeam,runs:s.score.runs,wickets:s.score.wickets,balls:s.score.balls,fours:s.score.fours,sixes:s.score.sixes,extras:Math.max(0,s.score.runs-batRuns),batters,bowlers};
+}
 function bblEndInnings(s){
+ if(s.step==="done")return;
  if(s.score.balls>0&&s.score.balls%6===0&&s.bowlerIdx!=null){
   // The last ball of the innings also finished the over, so count that over.
   s.bowlerOvers[s.bowlerIdx]=(s.bowlerOvers[s.bowlerIdx]||0)+1;
@@ -3791,6 +4002,7 @@ function bblEndInnings(s){
   s.lastOverBowler=s.bowlerIdx;s.bowlerIdx=null;s.overEndPending=false;
  }
  if(s.innings===1){
+  s.inningsData=[bblInningsSnapshot(s)];
   s.firstScore={runs:s.score.runs,wickets:s.score.wickets,balls:s.score.balls,side:s.batting};
   s.target=s.score.runs+1;
   s.innings=2;
@@ -3801,6 +4013,8 @@ function bblEndInnings(s){
   bblSet(s);render();announce(s.text,true);
   return;
  }
+ s.inningsData=[...(s.inningsData||[]),bblInningsSnapshot(s)];
+ s.finishedAt=Date.now();
  // Match finished
  const userIsBatting=s.batting==="user";
  const second=s.score.runs,secondWkts=s.score.wickets,secondBalls=s.score.balls;
@@ -3814,13 +4028,15 @@ function bblEndInnings(s){
  s.step="done";
  s.text=(tie?"Match tied. Both teams scored "+myRuns+".":(winner===s.myTeam?"You won by "+(oppRuns===0||myWkts>=10?Math.max(0,myRuns-oppRuns)+" runs":Math.max(0,10-oppWkts)+" wickets")+".":s.oppTeam+" won by "+(myWkts>=10||oppWkts>=10?Math.max(0,oppRuns-myRuns)+" runs":Math.max(0,10-myWkts)+" wickets")+"."))+" Final score: "+s.myTeam+" "+myRuns+"/"+myWkts+" ("+Math.floor(myBalls/6)+"."+(myBalls%6)+"), "+s.oppTeam+" "+oppRuns+"/"+oppWkts+" ("+Math.floor(oppBalls/6)+"."+(oppBalls%6)+").";
  const c=cupGet();
+ const sc=bblScorecard(s);
+ s.result.scorecard=sc;
  if(c){
   const f=cupFixtureByNo(c,s.fixtureNo);
   if(f&&!f.result){
    cupFinishFixture(c,f,(team)=>{
     if(team===c.myTeam)return {r:myRuns,w:myWkts,b:myBalls||c.overs*6};
     return {r:oppRuns,w:oppWkts,b:oppBalls||c.overs*6};
-   });
+   },sc);
   }
   c.lastResult={fixtureNo:s.fixtureNo,text:s.text,winner,tie};
   player.cup=c;saveLocal();pushCloud();
@@ -3867,6 +4083,9 @@ function bblScreen(){
    +'<div class="card"><h2>Match result</h2><p>'+e(s.text)+'</p>'
    +'<p>'+e(s.myTeam)+': '+r.myRuns+'/'+r.myWkts+' in '+Math.floor(r.myBalls/6)+'.'+(r.myBalls%6)+' overs</p>'
    +'<p>'+e(s.oppTeam)+': '+r.oppRuns+'/'+r.oppWkts+' in '+Math.floor(r.oppBalls/6)+'.'+(r.oppBalls%6)+' overs</p></div>'
+   +'<div class="row"><button type="button" id="bblDownloadSummary">Download summary</button>'
+   +'<button type="button" id="bblDownloadScorecard">Download scorecard</button>'
+   +'<button type="button" class="secondary" id="bblDownloadAll">Download all</button></div>'
    +'<div class="row"><button type="button" id="bblFinish">Back to the tournament</button></div></div>';
  }
  let body="";
@@ -3926,11 +4145,13 @@ function bblScreen(){
     +'<button data-bbl-shot="five">5 Runs</button>'
     +'<button data-bbl-shot="six">6 Runs</button></div></div>';
   }else{
-   body+='<h2>Choose your delivery</h2><div class="shots">'
-    +'<button data-bbl-deliv="straight">Straight</button>'
-    +'<button data-bbl-deliv="yorker">Yorker</button>'
-    +'<button data-bbl-deliv="bouncer">Bouncer</button>'
-    +'<button data-bbl-deliv="spin">Spin</button></div></div>';
+   body+='<h2>Choose your delivery</h2><p class="muted">'+e(BLIND_BOWL_RULE_NOTE)+'</p><div class="shots">'
+    +'<button data-bbl-deliv="bounce" aria-label="Underarm bounce, good length, legal delivery">Underarm bounce</button>'
+    +'<button data-bbl-deliv="skid" aria-label="Low skid, fast underarm, legal delivery">Low skid</button>'
+    +'<button data-bbl-deliv="loop" aria-label="Flighted loop, slow underarm, legal delivery">Flighted loop</button>'
+    +'<button data-bbl-deliv="high" aria-label="High bounce, no ball if the batter is B1">High bounce (no ball to B1)</button>'
+    +'<button data-bbl-deliv="fulltoss" aria-label="Full toss with no bounce, a no ball">Full toss (no ball)</button>'
+    +'<button data-bbl-deliv="wide" aria-label="Wide, one extra run">Wide</button></div></div>';
   }
   body+=bblQuotaHtml(s);
  }
@@ -4373,6 +4594,13 @@ function bind(){
  };
  let retryFriend=document.getElementById("retryFriendScore");if(retryFriend)retryFriend.onclick=async()=>{if(await recordFriendScore(match.friendChallengeId,match.friendSubmissionScore??0))render()};
  let summary=document.getElementById("downloadSummary");if(summary)summary.onclick=downloadMatchSummary;
+ let scBtn=document.getElementById("downloadScorecardBtn");if(scBtn)scBtn.onclick=downloadMatchScorecard;
+ let allBtn=document.getElementById("downloadAllBtn");if(allBtn)allBtn.onclick=downloadMatchAll;
+ let bblDS=document.getElementById("bblDownloadSummary");if(bblDS)bblDS.onclick=downloadBblSummary;
+ let bblDSC=document.getElementById("bblDownloadScorecard");if(bblDSC)bblDSC.onclick=downloadBblScorecard;
+ let bblDA=document.getElementById("bblDownloadAll");if(bblDA)bblDA.onclick=downloadBblAll;
+ let cupDA=document.getElementById("cupDownloadAll");if(cupDA)cupDA.onclick=downloadCupAll;
+ document.querySelectorAll("[data-cup-sc]").forEach(b=>b.onclick=()=>downloadCupFixtureScorecard(b.dataset.cupSc));
  document.querySelectorAll("[data-next-batter]").forEach(b=>b.onclick=()=>selectTeamBatter(Number(b.dataset.nextBatter)));
  document.querySelectorAll("[data-select-bowler]").forEach(b=>b.onclick=()=>selectTeamBowler(Number(b.dataset.selectBowler)));
  document.querySelectorAll("[data-life-buy]").forEach(b=>b.onclick=()=>buyLifeAsset(b.dataset.lifeBuy,document.getElementById("lifeBrand")?.value));
@@ -4926,9 +5154,9 @@ function simShotKeyFor(strategy){
 }
 function simDeliveryKeyFor(strategy){
  const r=Math.random();
- if(strategy==="attack")return r<.55?"yorker":r<.82?"straight":"bouncer";
- if(strategy==="defend")return r<.52?"spin":r<.82?"yorker":"straight";
- return r<.40?"straight":r<.64?"yorker":r<.85?"spin":"bouncer";
+ if(strategy==="attack")return r<.55?"skid":r<.82?"bounce":"loop";
+ if(strategy==="defend")return r<.52?"loop":r<.82?"bounce":"skid";
+ return r<.40?"bounce":r<.64?"skid":r<.85?"loop":"high";
 }
 function simChooseBatter(){
  const t=match&&match.teamBatting;
@@ -5199,10 +5427,10 @@ function squadPackScreen(){
    JAWS, so a bare B was either swallowed or cost a ball by accident. Each shortcut also
    has a real button on the page, so Tab and Enter always works. */
 const SHOT_KEYS={"0":"zero","1":"single","2":"double","3":"three","4":"four","5":"five","6":"six"};
-const BOWL_KEYS={"1":"straight","2":"yorker","3":"bouncer","4":"spin"};
-const KEYBOARD_HELP="Keyboard shortcuts. Alt and 0 to 6 plays that shot. Alt and 1 to 4 chooses a delivery. Alt S reads the score and match situation. Alt R repeats the last message. Alt T reads the Test match situation. Alt K repeats this list. Every action also has a button, so Tab and Enter always works.";
+const BOWL_KEYS={"1":"bounce","2":"skid","3":"loop","4":"high","5":"fulltoss","6":"wide"};
+const KEYBOARD_HELP="Keyboard shortcuts. Alt and 0 to 6 plays that shot. Alt and 1 to 6 chooses a delivery: 1 underarm bounce, 2 low skid, 3 flighted loop, 4 high bounce, 5 full toss, 6 wide. Alt S reads the score and match situation. Alt R repeats the last message. Alt T reads the Test match situation. Alt K repeats this list. Every action also has a button, so Tab and Enter always works.";
 function keyboardHelpPanel(){
- return '<details class="card" style="margin-top:14px"><summary>Keyboard shortcuts</summary><p>Alt and 0 to 6 plays that shot. Alt and 1 to 4 chooses a delivery. Alt S reads the score and match situation. Alt R repeats the last message. Alt T reads the Test match situation. Alt K repeats this list.</p><p>Every action also has a button on this page, so Tab and Enter always works. Shortcuts need Alt so they never clash with NVDA or JAWS browse mode.</p></details>';
+ return '<details class="card" style="margin-top:14px"><summary>Keyboard shortcuts</summary><p>Alt and 0 to 6 plays that shot. Alt and 1 to 6 chooses a delivery: 1 underarm bounce, 2 low skid, 3 flighted loop, 4 high bounce, 5 full toss, 6 wide. Alt S reads the score and match situation. Alt R repeats the last message. Alt T reads the Test match situation. Alt K repeats this list.</p><p>Every action also has a button on this page, so Tab and Enter always works. Shortcuts need Alt so they never clash with NVDA or JAWS browse mode.</p></details>';
 }
 function matchSummaryLine(){
  if(!match)return "No match in progress.";
@@ -5226,7 +5454,7 @@ window.addEventListener("keydown",(ev)=>{
   if(match.awaitingTossChoice||match.awaitingFollowOn||teamChoicePending()){announce("Choose first: "+(match.awaitingTossChoice?"bat or bowl.":"your batter or your bowler."),true);return}
   doPlayerShot(SHOT_KEYS[key]);return;
  }
- if(/^[1-4]$/.test(key)&&match.current==="ai"){
+ if(/^[1-6]$/.test(key)&&match.current==="ai"){
   ev.preventDefault();
   if(match.awaitingTossChoice||match.awaitingFollowOn||teamChoicePending()){announce("Choose your bowler first.",true);return}
   doPlayerBowl(BOWL_KEYS[key]);return;

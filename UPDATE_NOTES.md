@@ -1,3 +1,35 @@
+# Blind Cricket test site update (29 Dec 2026, v6)
+
+Files: `index.html` (guest build, no sign-in, no network calls) aur `sw.js` (cache VERSION v5 -> v6).
+
+## v6 me kya badla
+1. **Download summary / scorecard / all (offline, client-side):**
+   - Match result screen (normal match) pe 3 buttons: **Download summary** (short summary: teams, toss, result, scores, top scorer/bowler, reward), **Download scorecard** (full scorecard: dono innings, batting aur bowling figures, extras, toss, result), **Download all** (agar tournament chal raha hai to uske saare matches, warna is match ka summary + scorecard ek file me). Sab Blob + download link se, koi network call nahi.
+   - Ball-by-ball tournament match ke result screen pe bhi: Download summary, Download scorecard, Download all. BBL match me dono innings ka poora batting/bowling data ab save hota hai (batRuns, batBalls, bowler balls/runs/wickets/no-balls/wides, extras, toss).
+   - Tournament match list (hub) me **"Download all match scorecards"** button (saare matches ek text file me, har match apne number ke saath), aur har finished match ke card pe **"Download scorecard"** button. Har match pe "Match 1, Match 2..." number pehle se dikhta hai.
+   - Simulated matches me sirf team totals hote hain, file me saaf likha aata hai "Simulated match: only team totals are recorded". Jo match ball by ball khela gaya usme full scorecard aata hai.
+   - Saare download buttons accessible (screen reader friendly text buttons). Files: blind-cricket-match-N-summary.txt, blind-cricket-match-N-scorecard.txt, blind-cricket-tournament-...-all-scorecards.txt.
+2. **Bowling options ab asli blind cricket ke rules pe (WBCC):**
+   - Purane Straight / Yorker / Bouncer / Spin hataye gaye. Naye delivery buttons: **Underarm bounce** (good length), **Low skid** (fast underarm), **Flighted loop** (slow underarm), **High bounce** (B1 batter ke liye no ball), **Full toss** (no ball), **Wide**.
+   - Rules (WBCC Core Document se verify kiye): sab bowling underarm (arm shoulder se neeche); ball batting crease se pehle kam se kam ek baar bounce honi chahiye; bina bounce wali full toss = no ball (1 extra run, ball dobara); B1 (totally blind) batter ke upar red line se upar high bounce = no ball; blind cricket me bouncer hota hi nahi; wide = 1 extra run, ball dobara.
+   - Game me har delivery ke saath chhota rule note dikhta hai (main match aur BBL dono me).
+   - Wide/no-ball bowler ke figures me count hote hain (no-balls, wides) aur scorecard me dikhte hain.
+   - Keyboard shortcuts: Alt+1..6 = underarm bounce, low skid, flighted loop, high bounce, full toss, wide. Sim Over/Innings me bhi sirf legal blind cricket deliveries use hoti hain.
+
+## Test karne ki list (v6, short)
+- Normal match khatam karo -> result popup me teen buttons: Download summary, Download scorecard, Download all. Files phone ke Downloads me aani chahiye (koi internet nahi chahiye).
+- Tournaments -> koi league -> team -> Auto pick 11 -> Start -> "Simulate up to my match" -> match list me har finished match pe "Download scorecard" button, aur upar "Download all match scorecards". File me har "Match N" ka section hona chahiye.
+- "Play ball by ball" -> toss -> apne match me bowling karte waqt 6 delivery buttons dikhne chahiye (Underarm bounce, Low skid, Flighted loop, High bounce, Full toss, Wide) aur neeche rule note. Full toss / Wide dabao: 1 extra run, ball dobara, ball count nahi badhta. B1 batter ke saamne High bounce dabao: no ball. Match khatam hone par teen download buttons.
+- Screen reader (TalkBack/NVDA): har delivery button ka apna label hai; rule note pada ja sakta hai.
+- Note: sound/commentary files waise hi hain, kuch nahi hataya.
+
+## Limitations
+- Simulated tournament matches ka sirf team total scorecard hota hai (individual batting/bowling figures simulate nahi hote). Full scorecard sirf ball by ball khele gaye match ka.
+- Normal non-team (solo) matches me sirf aapke aggregate figures hote hain, poori XI scorecard Team / tournament ball-by-ball matches me.
+- Free hit sirf foot-fault no ball par hota hai (WBCC); is game me foot-fault delivery option nahi hai, isliye full toss/high bounce par sirf 1 extra run milta hai, free hit nahi.
+
+---
+
 # Blind Cricket test site update (29 Dec 2026, v5)
 
 Files: `index.html` (guest build, no sign-in, no network calls) aur `sw.js` (cache VERSION v4 -> v5).
