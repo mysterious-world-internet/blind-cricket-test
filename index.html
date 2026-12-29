@@ -1279,7 +1279,8 @@ function downloadTextFile(name,text){
  }catch(x){announce("Download did not start. Your browser may block file downloads.",true);return false}
 }
 function battingLine(b){
- return "  "+b.name+(b.cat?" ("+b.cat+(b.role?", "+b.role:"")+")":"")+": "+b.runs+" runs, "+b.balls+" balls"+(b.fours?", "+b.fours+" fours":"")+(b.sixes?", "+b.sixes+" sixes":"")+", "+(b.out?"out":"not out");
+ const status=b.dnb?"did not bat":(b.out?("out"+(b.how?" ("+b.how+")":"")):"not out");
+ return "  "+b.name+(b.cat?" ("+b.cat+(b.role?", "+b.role:"")+")":"")+": "+b.runs+" runs, "+b.balls+" balls"+(b.fours?", "+b.fours+" fours":"")+(b.sixes?", "+b.sixes+" sixes":"")+", "+status;
 }
 function bowlingLine(b){
  const balls=b.balls!=null?b.balls:(b.overs||0)*6;
@@ -1392,6 +1393,9 @@ function bblScorecard(s){
 function cupFixtureScorecard(c,f){
  if(f.result&&f.result.scorecard)return f.result.scorecard;
  const r=f.result||{};
+ if(f.result&&r.simulated){
+  try{return cupSimScorecardFromResult(c,f)}catch(x){}
+ }
  return {
   competition:c.label,matchNo:f.no,stage:f.stage,teamA:f.a,teamB:f.b,
   date:r.simulated?"Simulated":(r.playedAt?new Date(r.playedAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):"Not recorded"),
@@ -3239,8 +3243,290 @@ function cupSimScore(c,team,rnd){
  const runs=Math.max(0,Math.round(base*(.72+rnd()*.62)));
  const wRaw=rnd();
  const wickets=Math.min(10,Math.floor(wRaw*wRaw*11));
- const balls=wickets>=10?Math.max(6,Math.floor(overs*6*(.55+rnd()*.45))):overs*6;
+ let balls=wickets>=10?Math.max(6,Math.floor(overs*6*(.55+rnd()*.45))):overs*6;
+ if(balls<wickets)balls=wickets;
  return {r:runs,b:balls,w:wickets};
+}
+/* Player-level scorecard for simulated tournament matches (v7).
+   A simulated match still uses the quick team totals from cupSimScore, but
+   those totals are then split into real player figures: every squad member
+   who batted gets runs, balls, fours, sixes and a dismissal; every bowler
+   gets overs, runs and wickets; team extra runs are wides and no-balls.
+   The same bowling rules as ball by ball are kept: at most 20% overs per
+   bowler (ceil(overs/5)), no consecutive overs, at least 40% B1 overs, and
+   B1 batters' runs can count double (so a B1 batter can score up to 12 off
+   one ball). Everything is deterministic for a fixture: the same match
+   always produces the same scorecard. */
+function cupSimWeightedIndex(weights,rnd){
+ let total=0;
+ for(let i=0;i<weights.length;i++)total+=Math.max(0,weights[i]||0);
+ if(!(total>0))return 0;
+ let r=rnd()*total;
+ for(let i=0;i<weights.length;i++){r-=Math.max(0,weights[i]||0);if(r<=0)return i}
+ return weights.length-1;
+}
+function cupSimXIFor(c,team){
+ const my=(c&&Array.isArray(c.xi))?c.xi:[];
+ if(c&&team===c.myTeam&&my.length){
+  const out=my.slice(0,11).map(p=>({name:p.name,cat:p.cat||"B3",role:p.role||"",cap:!!p.cap,wk:!!p.wk}));
+  while(out.length<11)out.push({name:team+" Player "+(out.length+1),cat:"B3",role:"",cap:false,wk:false});
+  return out;
+ }
+ const sq=cupTeamSquadById(c,team);
+ const xi=sq?blindSquadXI(sq).map(p=>({name:p.name,cat:p.cat||"B3",role:p.role||"",cap:!!p.cap,wk:!!p.wk})):[];
+ while(xi.length<11)xi.push({name:team+" Player "+(xi.length+1),cat:xi.length<4?"B1":xi.length<7?"B2":"B3",role:"",cap:false,wk:false});
+ return xi.slice(0,11);
+}
+function cupSimBatWeight(p,order,rnd){
+ const r=String(p&&p.role||"").toLowerCase();
+ const roleW=r==="bat"?1.35:r==="wk"?1.2:r==="ar"?1.05:r==="bowl"?0.65:0.85;
+ const catW=p&&p.cat==="B1"?1.18:1;
+ const orderW=Math.max(0.45,1.25-order*0.06);
+ return roleW*catW*orderW*(0.6+rnd()*0.8);
+}
+function cupSimBowlPlan(overs,B,bowlXI,rnd){
+ const n=bowlXI.length,totalBalls=Math.max(0,Math.min((overs||20)*6,B|0));
+ const capOvers=Math.max(1,Math.ceil((overs||20)/5));
+ const needB1=Math.max(1,Math.ceil((overs||20)*0.4));
+ const oversBy=new Array(n).fill(0);
+ const fullOvers=Math.floor(totalBalls/6);
+ const roleBase=p=>{const r=String(p&&p.role||"").toLowerCase();return r==="bowl"?4.5:r==="ar"?2.8:r==="wk"?0.9:0.8};
+ // Prefer real bowlers and all-rounders; only fall back to the rest of the XI if
+ // they cannot cover the overs and the B1 quota.
+ const isBowlRole=p=>{const r=String(p&&p.role||"").toLowerCase();return r==="bowl"||r==="ar"};
+ let pool=[];
+ for(let i=0;i<n;i++)if(isBowlRole(bowlXI[i]))pool.push(i);
+ const poolCap=pool.length*capOvers;
+ const poolB1Cap=pool.filter(i=>bowlXI[i].cat==="B1").length*capOvers;
+ if(!pool.length||poolCap<fullOvers||poolB1Cap<needB1)pool=bowlXI.map((p,i)=>i);
+ else{
+  let b1Count=pool.filter(i=>bowlXI[i].cat==="B1").length;
+  const b1Want=Math.min(bowlXI.filter(p=>p.cat==="B1").length,Math.ceil(needB1/capOvers)+1);
+  for(let i=0;i<n&&b1Count<b1Want;i++){
+   if(bowlXI[i].cat==="B1"&&pool.indexOf(i)<0){pool.push(i);b1Count++}
+  }
+ }
+ const inPool=i=>pool.indexOf(i)>=0;
+ let b1Overs=0,last=-1;
+ for(let o=0;o<fullOvers;o++){
+  const remaining=fullOvers-o-1;
+  const needAfter=Math.max(0,needB1-b1Overs);
+  const forceB1=needAfter>remaining;
+  let cand=[];
+  for(let i=0;i<n;i++){
+   if(i===last||oversBy[i]>=capOvers||!inPool(i))continue;
+   if(forceB1&&bowlXI[i].cat!=="B1")continue;
+   const tO=oversBy.slice();tO[i]++;
+   const tB1=b1Overs+(bowlXI[i].cat==="B1"?1:0);
+   let capTotal=0,capB1=0;
+   for(let j=0;j<n;j++){
+    if(!inPool(j))continue;
+    const left=capOvers-tO[j];
+    if(left<=0)continue;
+    capTotal+=left;
+    if(bowlXI[j].cat==="B1")capB1+=left;
+   }
+   const nb=Math.max(0,needB1-tB1);
+   if(capTotal>=remaining&&capB1>=nb)cand.push(i);
+  }
+  if(!cand.length){
+   for(let i=0;i<n;i++)if(i!==last&&oversBy[i]<capOvers&&inPool(i)&&(!forceB1||bowlXI[i].cat==="B1"))cand.push(i);
+  }
+  if(!cand.length){
+   for(let i=0;i<n;i++)if(i!==last&&oversBy[i]<capOvers&&inPool(i)&&(!forceB1||bowlXI[i].cat==="B1"))cand.push(i);
+  }
+  if(!cand.length){
+   for(let i=0;i<n;i++)if(i!==last&&oversBy[i]<capOvers&&inPool(i))cand.push(i);
+  }
+  if(!cand.length){
+   for(let i=0;i<n;i++)if(i!==last&&oversBy[i]<capOvers)cand.push(i);
+  }
+  if(!cand.length){for(let i=0;i<n;i++)if(oversBy[i]<capOvers)cand.push(i)}
+  if(!cand.length)cand=[(last+1+n)%n];
+  const pick=cand[cupSimWeightedIndex(cand.map(i=>roleBase(bowlXI[i])*(bowlXI[i].cat==="B1"?(forceB1?4:1.25):1)*(0.6+rnd()*0.8)),rnd)];
+  oversBy[pick]++;
+  if(bowlXI[pick].cat==="B1")b1Overs++;
+  last=pick;
+ }
+ const ballsBy=oversBy.map(o=>o*6);
+ const partial=totalBalls-fullOvers*6;
+ if(partial>0){
+  let cand=[];
+  for(let i=0;i<n;i++)if(i!==last&&inPool(i)&&ballsBy[i]+partial<=capOvers*6)cand.push(i);
+  if(!cand.length)for(let i=0;i<n;i++)if(i!==last&&ballsBy[i]+partial<=capOvers*6)cand.push(i);
+  if(!cand.length)for(let i=0;i<n;i++)if(ballsBy[i]+partial<=capOvers*6)cand.push(i);
+  if(!cand.length)cand=[last>=0?last:0];
+  const pick=cand[cupSimWeightedIndex(cand.map(i=>roleBase(bowlXI[i])*(0.6+rnd()*0.8)),rnd)];
+  ballsBy[pick]+=partial;
+ }
+ return {ballsBy,totalBalls,oversBy,capOvers,b1Overs,needB1};
+}
+function cupSimInningsFigures(overs,batXI,bowlXI,R,W,B,rnd){
+ const runsTotal=Math.max(0,R|0);
+ const outCount=Math.max(0,Math.min(10,W|0,batXI.length-1));
+ const totalBalls=Math.max(0,Math.min((overs||20)*6,Math.max(B|0,outCount)));
+ const extraCap=Math.min(runsTotal,Math.max(0,Math.round((overs||20)*0.35)));
+ let extras=extraCap>0?Math.min(extraCap,Math.floor(rnd()*(extraCap*0.75+1))):0;
+ if(extras<0)extras=0;
+ const noBalls=extras>0?Math.min(extras,Math.floor(rnd()*(extras/3+1))):0;
+ const wides=extras-noBalls;
+ const batTotal=Math.max(0,runsTotal-extras);
+ const plan=cupSimBowlPlan(overs,totalBalls,bowlXI,rnd);
+ const bowlIdx=[];
+ for(let i=0;i<bowlXI.length;i++)if(plan.ballsBy[i]>0)bowlIdx.push(i);
+ const usedCount=Math.min(batXI.length,Math.max(2,outCount+2));
+ const batters=[];
+ for(let i=0;i<usedCount;i++){
+  const p=batXI[i];
+  batters.push({name:p.name,cat:p.cat||"",role:blindRoleLabel(p.role),runs:0,balls:0,fours:0,sixes:0,out:i<outCount,how:""});
+ }
+ for(let i=usedCount;i<batXI.length;i++){
+  const p=batXI[i];
+  batters.push({name:p.name,cat:p.cat||"",role:blindRoleLabel(p.role),runs:0,balls:0,fours:0,sixes:0,out:false,how:"",dnb:true});
+ }
+ // Balls faced by the batters who came to the crease (sum = legal balls).
+ const ballsFaced=new Array(usedCount).fill(0);
+ if(totalBalls>0){
+  const start=Math.min(totalBalls,usedCount);
+  for(let i=0;i<start;i++)ballsFaced[i]=1;
+  if(totalBalls>usedCount){
+   let left=totalBalls-usedCount;
+   const w=[];for(let i=0;i<usedCount;i++)w.push(cupSimBatWeight(batXI[i],i,rnd));
+   let guard=0;
+   while(left>0&&guard++<2000){ballsFaced[cupSimWeightedIndex(w,rnd)]++;left--}
+  }
+ }
+ // Runs scored by batters (B1 batters can score up to 12 off a ball, others 6).
+ const maxPerBall=i=>batXI[i].cat==="B1"?12:6;
+ const runsArr=new Array(usedCount).fill(0);
+ let remaining=batTotal;
+ for(let pass=0;pass<8&&remaining>0;pass++){
+  const elig=[],caps=[],weights=[];
+  for(let i=0;i<usedCount;i++){
+   const cap=Math.max(0,maxPerBall(i)*ballsFaced[i]-runsArr[i]);
+   if(cap>0){elig.push(i);caps.push(cap);weights.push(cupSimBatWeight(batXI[i],i,rnd))}
+  }
+  if(!elig.length)break;
+  const tw=weights.reduce((a,b)=>a+b,0);
+  let added=0;
+  for(let k=0;k<elig.length;k++){
+   let share=Math.floor(remaining*weights[k]/tw);
+   if(share>caps[k])share=caps[k];
+   runsArr[elig[k]]+=share;added+=share;
+  }
+  remaining-=added;
+  if(added===0){
+   const idx=elig[cupSimWeightedIndex(weights,rnd)];
+   runsArr[idx]++;remaining--;
+  }
+ }
+ if(remaining>0){
+  for(let i=usedCount-1;i>=0&&remaining>0;i--){
+   const cap=Math.max(0,maxPerBall(i)*ballsFaced[i]-runsArr[i]);
+   const add=Math.min(cap,remaining);
+   runsArr[i]+=add;remaining-=add;
+  }
+ }
+ for(let i=0;i<usedCount;i++){
+  const r=runsArr[i],b=ballsFaced[i];
+  let fours=0,sixes=0;
+  if(r>=4&&b>0){
+   const maxB=Math.min(b,Math.floor(r/4));
+   const bc=Math.min(maxB,Math.floor(rnd()*(maxB+1)));
+   const ms=Math.min(bc,Math.floor(r/6));
+   sixes=Math.floor(rnd()*(ms+1));
+   const remR=r-6*sixes;
+   fours=Math.min(bc-sixes,Math.floor(remR/4));
+  }
+  batters[i].runs=r;batters[i].balls=b;batters[i].fours=fours;batters[i].sixes=sixes;
+ }
+ // Dismissals and bowler wickets.
+ const credited=new Array(bowlIdx.length).fill(0);
+ const bowlW=bowlIdx.map(i=>plan.ballsBy[i]*(0.5+rnd()));
+ const wkPlayer=bowlXI.find(p=>p&&p.wk)||null;
+ const pickFielder=(bowler)=>{
+  const pool=bowlXI.filter(p=>p&&p.name!==bowler.name);
+  if(!pool.length)return "fielder";
+  return pool[Math.floor(rnd()*pool.length)].name;
+ };
+ for(let i=0;i<outCount;i++){
+  const p=batters[i];
+  const roll=rnd();
+  if(roll<0.10||!bowlIdx.length){
+   const f=bowlXI[Math.floor(rnd()*bowlXI.length)];
+   p.how="run out"+(f?" ("+f.name+")":"");
+   continue;
+  }
+  const bi=bowlIdx[cupSimWeightedIndex(bowlW,rnd)];
+  const pos=bowlIdx.indexOf(bi);
+  if(pos>=0)credited[pos]++;
+  const bw=bowlXI[bi];
+  if(roll<0.45)p.how="b "+bw.name;
+  else if(roll<0.72)p.how="c "+pickFielder(bw)+" b "+bw.name;
+  else if(roll<0.88)p.how="lbw b "+bw.name;
+  else p.how=wkPlayer&&wkPlayer.name!==bw.name?("st "+wkPlayer.name+" b "+bw.name):("stumped b "+bw.name);
+ }
+ const bowlers=bowlIdx.map((i,k)=>({name:bowlXI[i].name,cat:bowlXI[i].cat||"",role:blindRoleLabel(bowlXI[i].role),balls:plan.ballsBy[i],runs:0,wickets:credited[k],noBalls:0,wides:0}));
+ const bowlWeights=bowlers.map(b=>b.balls*(0.6+rnd()*0.8));
+ for(let k=0;k<noBalls;k++)bowlers[cupSimWeightedIndex(bowlWeights,rnd)].noBalls++;
+ for(let k=0;k<wides;k++)bowlers[cupSimWeightedIndex(bowlWeights,rnd)].wides++;
+ let bowlRunsLeft=runsTotal;
+ for(const b of bowlers){const min=b.noBalls+b.wides;b.runs=min;bowlRunsLeft-=min}
+ for(let pass=0;pass<6&&bowlRunsLeft>0&&bowlers.length;pass++){
+  const w=bowlers.map(b=>b.balls*(0.6+rnd()*0.8));
+  const tw=w.reduce((a,b)=>a+b,0);
+  let added=0;
+  for(let k=0;k<bowlers.length;k++){
+   const share=Math.floor(bowlRunsLeft*w[k]/tw);
+   bowlers[k].runs+=share;added+=share;
+  }
+  bowlRunsLeft-=added;
+  if(added===0){
+   const idx=cupSimWeightedIndex(w,rnd);
+   bowlers[idx].runs++;bowlRunsLeft--;
+  }
+ }
+ if(bowlRunsLeft>0&&bowlers.length)bowlers[0].runs+=bowlRunsLeft;
+ const batSum=batters.reduce((n,b)=>n+(b.runs||0),0);
+ const extraDiff=batTotal-batSum;
+ return {runs:batTotal+extras+(extraDiff||0),wickets:outCount,balls:totalBalls,extras:extras+(extraDiff||0),batters,bowlers};
+}
+function cupSimBuildScorecard(c,f,sa,sb,rnd){
+ const overs=c.overs||20;
+ const xiA=cupSimXIFor(c,f.a),xiB=cupSimXIFor(c,f.b);
+ const tossWon=rnd()<0.5?f.a:f.b;
+ const choseBat=rnd()<0.5;
+ const firstTeam=choseBat?tossWon:(tossWon===f.a?f.b:f.a);
+ const secondTeam=firstTeam===f.a?f.b:f.a;
+ const scoreOf={};scoreOf[f.a]=sa;scoreOf[f.b]=sb;
+ const xiFor=t=>t===f.a?xiA:xiB;
+ const xiAgainst=t=>t===f.a?xiB:xiA;
+ const inn1=cupSimInningsFigures(overs,xiFor(firstTeam),xiAgainst(firstTeam),scoreOf[firstTeam].r,scoreOf[firstTeam].w,scoreOf[firstTeam].b,rnd);
+ const inn2=cupSimInningsFigures(overs,xiFor(secondTeam),xiAgainst(secondTeam),scoreOf[secondTeam].r,scoreOf[secondTeam].w,scoreOf[secondTeam].b,rnd);
+ const win=f.result&&f.result.winner;
+ let result="Match tied.";
+ if(win){
+  if(win===firstTeam)result=win+" won by "+Math.max(0,(scoreOf[firstTeam].r||0)-(scoreOf[secondTeam].r||0))+" runs.";
+  else result=win+" won by "+Math.max(1,10-(scoreOf[secondTeam].w||0))+" wickets.";
+ }
+ return {
+  competition:c.label,matchNo:f.no,stage:f.stage,teamA:f.a,teamB:f.b,
+  date:"Simulated",format:overs+" overs a side",
+  toss:tossWon+" won the toss and chose to "+(choseBat?"bat":"bowl")+".",
+  result:result,potm:"",
+  innings:[
+   {team:firstTeam,runs:inn1.runs,wickets:inn1.wickets,balls:inn1.balls,extras:inn1.extras,batters:inn1.batters,bowlers:inn1.bowlers,simulated:false},
+   {team:secondTeam,runs:inn2.runs,wickets:inn2.wickets,balls:inn2.balls,extras:inn2.extras,batters:inn2.batters,bowlers:inn2.bowlers,simulated:false}
+  ],
+  note:"Simulated match: player figures are generated automatically by the game."
+ };
+}
+function cupSimScorecardFromResult(c,f){
+ const r=f.result||{};
+ const rnd=seededRand(leagueHash(f.a+"|"+f.b+"|"+(c.seed||"x")+"|"+f.no+"|scorecard"));
+ const sa={r:r.aR||0,w:r.aW||0,b:r.aB||0};
+ const sb={r:r.bR||0,w:r.bW||0,b:r.bB||0};
+ return cupSimBuildScorecard(c,f,sa,sb,rnd);
 }
 function cupSimFixture(c,f){
  if(f.result)return;
@@ -3249,7 +3535,9 @@ function cupSimFixture(c,f){
  let guard=0;
  while(sa.r===sb.r&&guard++<5)sb=cupSimScore(c,f.b,rnd);
  if(sa.r===sb.r)sb.r++;
- f.result={aR:sa.r,aB:sa.b,aW:sa.w,bR:sb.r,bB:sb.b,bW:sb.w,winner:sa.r>sb.r?f.a:f.b,tie:false,simulated:true};
+ const winner=sa.r>sb.r?f.a:f.b;
+ f.result={aR:sa.r,aB:sa.b,aW:sa.w,bR:sb.r,bB:sb.b,bW:sb.w,winner,tie:false,simulated:true};
+ f.result.scorecard=cupSimBuildScorecard(c,f,sa,sb,rnd);
 }
 function cupFinishFixture(c,f,scoreOf,scorecard){
  const a=scoreOf(f.a),b=scoreOf(f.b);

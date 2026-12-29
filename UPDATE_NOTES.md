@@ -1,3 +1,55 @@
+# Blind Cricket test site update (29 Dec 2026, v7)
+
+Files: `index.html` (guest build, no sign-in, no network calls) aur `sw.js` (cache VERSION v6 -> v7).
+
+## v7 me kya badla
+1. **Simulated tournament matches ka poora player-level scorecard:**
+   - Pehle simulate karne par sirf team totals (score/overs) bante the. Ab har simulated match
+     (Simulate this match, Simulate up to my match, Simulate all remaining, Simulate remaining)
+     ka full scorecard khud ban jaata hai aur match result ke saath save rehta hai.
+   - **Batting:** khele hue XI ke har batter ka naam, category/role, runs, balls, fours, sixes,
+     out/not out, dismissal (b Bowler, c Fielder b Bowler, lbw b Bowler, st WK b Bowler, run out)
+     aur "did not bat" bhi saaf dikhta hai. B1 batter ka double-run rule respect hota hai
+     (B1 batter ek ball pe 12 runs tak, baaki 6 tak).
+   - **Bowling:** har bowler ke overs, runs, wickets, no-balls, wides. Bowling rules wahi jo ball
+     by ball me hain: ek bowler max 20% overs (T20 me 4, 40-over me 8), lagatar 2 over nahi,
+     kam se kam 40% overs B1 bowlers se (T20 me 8, 40-over me 16). Bowler/All-rounder ko
+     pehle mauka milta hai; quota ke liye zaroorat pade to XI ka B1 player bhi bowling karta hai.
+   - **Team total se match:** har innings me batters ke runs + extras = team total, batters ke
+     balls = innings balls = bowlers ke balls, bowlers ke runs = team total, wickets <= 10,
+     extra sirf wides/no-balls (1 run each). Toss aur result bhi generate hote hain
+     ("Team won by N runs / N wickets").
+   - **Scorecard file me dikhta hai:** "Download scorecard", "Download all match scorecards"
+     aur tournament hub ke har match card ka download ab simulated matches me bhi poore figures
+     dete hain. Note: "Simulated match: player figures are generated automatically by the game."
+   - **Purane saved tournaments:** pehle jo simulated matches sirf totals ke saath save hue the,
+     unka bhi scorecard ab totals se automatically bana kar dikhaya/download kiya jaata hai.
+   - Koi network call nahi, sab offline aur deterministic (ek hi fixture ka scorecard hamesha same).
+2. **Sounds verify kiye:** repo ke `sounds/` folder me pehle se maujood 461 sound files check
+   kiye — MANIFEST ke saare 459 paths maujood hain, baaki 2 files (extra/hit.mp3 aur
+   extra/b_g_m.mp3) code me direct use hote hain. Koi sound missing ya hataya nahi gaya.
+
+## Test karne ki list (v7, short)
+- Tournaments -> koi league -> team -> Auto pick 11 -> Start -> "Simulate up to my match" ya
+  "Simulate all remaining matches" dabao.
+- Kisi bhi simulated match pe **Download scorecard** dabao -> file me dono innings ke saare
+  batters ke runs/balls/fours/sixes aur out/not out/did not bat dikhne chahiye, dono taraf ke
+  bowlers ke overs/runs/wickets, toss aur result ("won by ...").
+- Hub pe **Download all match scorecards** -> har match ka poora player-wise scorecard aana chahiye.
+- Match list me result line "Team won" ke saath simulated dikhti hai; totals pehle jaise hi hain.
+- Screen reader: scorecard text plain lines me hai, har line "Name (B1, Batter): 25 runs, 31 balls..." aise padhi ja sakti hai.
+- Check karo: kisi simulated match me kisi bowler ke 4 se zyada overs na hon (T20), B1 overs
+  kam se kam 8 hon (jab innings 20 overs chali ho), aur team total hamesha players ke runs + extras ke barabar ho.
+
+## Limitations (v7)
+- Simulated match ke figures automatic generate hote hain (ball-by-ball commentary nahi hoti),
+  isliye koi fall of wickets ya partnership detail nahi hai; dismissal type shortcut se chuni jaati hai.
+- "did not bat" batters scorecard me 0 runs, 0 balls ke saath alag se dikhte hain.
+- Bahut chhoti innings (jaldi all out) me B1 overs ka 40% quota poora na ho to game quota force nahi karta,
+  kyunki innings hi chhoti reh gayi.
+
+---
+
 # Blind Cricket test site update (29 Dec 2026, v6)
 
 Files: `index.html` (guest build, no sign-in, no network calls) aur `sw.js` (cache VERSION v5 -> v6).
