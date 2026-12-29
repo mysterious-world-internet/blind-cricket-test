@@ -777,10 +777,12 @@ function speak(t){
  if(match?.done&&page==="match")return;
  if(!player.settings.tts||!window.speechSynthesis)return;
  if(page==="match"&&player.settings.commentary&&commentaryTalking)return;
- speechSynthesis.cancel();
- let u=new SpeechSynthesisUtterance(t);
- u.volume=player.settings.commentaryVolume??.8;
- speechSynthesis.speak(u);
+ try{
+  speechSynthesis.cancel();
+  let u=new SpeechSynthesisUtterance(t);
+  u.volume=player.settings.commentaryVolume??.8;
+  speechSynthesis.speak(u);
+ }catch(x){console.warn("speech synthesis",x)}
 }
 let announceSerial=0,lastAnnouncedText="";
 const liveTwins={};
@@ -816,6 +818,7 @@ function beep(freq,dur,type){
  if(!player.settings.sfx)return;
  try{
   actx=actx||new(window.AudioContext||window.webkitAudioContext)();
+  if(actx.state==="suspended")actx.resume().catch(()=>{});
   let o=actx.createOscillator(),g=actx.createGain();
   o.type=type||"sine";o.frequency.value=freq||660;
   g.gain.value=(player.settings.sfxVolume??.8)*.25;
@@ -876,6 +879,24 @@ function pickClip(eventKey,packId){
 }
 let activeCommentaryPack=null;
 const commentaryAudio=new Audio();commentaryAudio.preload="auto";
+// Phones block sound until the first tap. A silent clip played inside the first
+// tap, plus resuming the AudioContext, opens the audio channel for commentary,
+// hit and result sounds. If a play() is still refused, it is retried on the
+// next tap instead of staying silent for the whole match.
+let pendingSoundRetry=null,audioUnlocked=false,soundBlockedNotified=false;
+const unlockAudioEl=new Audio();
+unlockAudioEl.src="data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+unlockAudioEl.volume=0;
+function unlockAudio(){
+ try{if(actx&&actx.state==="suspended")actx.resume().catch(()=>{})}catch{}
+ if(!audioUnlocked){
+  audioUnlocked=true;
+  try{const p=unlockAudioEl.play();if(p&&p.catch)p.catch(()=>{})}catch{}
+ }
+ const retry=pendingSoundRetry;
+ if(retry){pendingSoundRetry=null;try{retry()}catch(x){console.warn("sound retry",x)}}
+}
+["pointerdown","touchstart","click","keydown"].forEach(ev=>{try{window.addEventListener(ev,unlockAudio,{capture:true,passive:true})}catch{try{window.addEventListener(ev,unlockAudio,true)}catch{}}});
 let commentaryExpectPlaying=false,commentaryWatchdog=null;
 function clearCommentaryWatchdog(){if(commentaryWatchdog){clearTimeout(commentaryWatchdog);commentaryWatchdog=null}}
 // A call, a screen lock, another app taking audio focus or an OS pause stops the clip
@@ -885,7 +906,12 @@ function commentaryInterrupted(){
  if(!commentaryTalking||!commentaryExpectPlaying)return;
  commentaryExpectPlaying=false;commentaryTalking=false;clearCommentaryWatchdog();completeFinalAudio();
 }
-commentaryAudio.addEventListener("pause",()=>{if(!commentaryAudio.ended)commentaryInterrupted()});
+commentaryAudio.addEventListener("pause",()=>{
+ // pause() queues its event; a new clip may already be playing by the time it
+ // fires. Only a real pause (element really paused) is an interruption.
+ if(commentaryAudio.paused===false)return;
+ if(!commentaryAudio.ended)commentaryInterrupted();
+});
 commentaryAudio.addEventListener("stalled",commentaryInterrupted);
 commentaryAudio.addEventListener("ended",()=>{commentaryExpectPlaying=false;clearCommentaryWatchdog()});
 function armCommentaryWatchdog(generation){
@@ -910,10 +936,10 @@ function clipFallbacks(eventKey,selected,dismissalType){
 }
 const impactAudio=new Audio();impactAudio.preload="auto";impactAudio.src=soundUrl("extra/hit.mp3");
 function playImpact(){
- if(SIM_QUIET)return;if(!player.settings.sfx)return;try{impactAudio.pause();impactAudio.currentTime=0;impactAudio.volume=Math.max(0,Math.min(1,player.settings.sfxVolume??.8));impactAudio.play().catch(()=>{})}catch(x){console.warn("impact audio",x)}}
+ if(SIM_QUIET)return;if(!player.settings.sfx)return;try{impactAudio.pause();impactAudio.currentTime=0;impactAudio.volume=Math.max(0,Math.min(1,player.settings.sfxVolume??.8));const started=impactAudio.play();if(started&&started.catch)started.catch(error=>{if(error&&error.name==="NotAllowedError")pendingSoundRetry=playImpact})}catch(x){console.warn("impact audio",x)}}
 function playClip(eventKey,dismissalType,onUnavailable,onComplete){
  if(SIM_QUIET)return false;
- if(match?.done)return false;
+ if(page==="match"&&match?.done)return false;
  if(!player.settings.commentary)return false;
  const clip=dismissalType?pickDismissalClip(dismissalType):pickClip(eventKey);
  const paths=clipFallbacks(eventKey,clip,dismissalType);
@@ -939,7 +965,12 @@ function playClip(eventKey,dismissalType,onUnavailable,onComplete){
   if(started?.catch)started.catch(error=>{
    if(generation!==clipGeneration)return;
    if(error.name==="AbortError")return;
-   if(error.name==="NotAllowedError"){commentaryTalking=false;commentaryExpectPlaying=false;clearCommentaryWatchdog();completeFinalAudio();if(onUnavailable)onUnavailable();else{announce("Commentary audio was blocked on this device. The result is shown in text.",true);speak(match?.text||"Commentary audio unavailable.")}return}
+   if(error.name==="NotAllowedError"){
+    commentaryTalking=false;commentaryExpectPlaying=false;clearCommentaryWatchdog();completeFinalAudio();
+    // The phone wanted a tap first. Keep this clip and play it on the next tap.
+    pendingSoundRetry=()=>{try{playClip(eventKey,dismissalType,onUnavailable,onComplete)}catch(x){console.warn("commentary retry",x)}};
+    if(!soundBlockedNotified){soundBlockedNotified=true;announce("Sound is waiting for a tap. Tap anywhere once to turn commentary on.",true)}
+    return}
    retry();
   });
  }
@@ -971,7 +1002,10 @@ function dismissalType(){return ["Caught","Bowled","Run out","LBW","Stumped"][Ma
 function completeFinalAudio(){const job=finalAudioWait;finalAudioWait=null;if(finalAudioTimer)clearTimeout(finalAudioTimer);finalAudioTimer=null;if(job)job()}
 function resultAfterFinalClip(win){
  const id=match?.id,uid=player.uid,generation=clipGeneration;
- const play=()=>{if(auth.currentUser?.uid===uid&&player.uid===uid&&match?.id===id&&match.done&&page==="match")playResultSound(win)};
+ const play=()=>{
+  if(page==="bbl"){if(bblGet()?.step==="done")playResultSound(win);return}
+  if(auth.currentUser?.uid===uid&&player.uid===uid&&match?.id===id&&match.done&&page==="match")playResultSound(win);
+ };
  if(!commentaryTalking){play();return}
  finalAudioWait=play;finalAudioTimer=setTimeout(()=>{if(generation===clipGeneration){commentaryTalking=false;commentaryAudio.pause();completeFinalAudio()}},20000);
 }
@@ -1065,6 +1099,7 @@ async function pushCloud(){
 }
 function loadGuest(){
  // One entry point, no gate: the page opens straight into the game.
+ SIM_QUIET=false;
  stopDashboard();stopCommentary();stopResultSound();
  const uid=GUEST_UID;
  const saved=loadLocal(uid);
@@ -1695,6 +1730,7 @@ function commitTeamRecords(){
 }
 
 function startMatch(){
+ SIM_QUIET=false;
  if(!canChangeProfile()){announce("Wait for your approved profile or recovery to finish.",true);return}
  if(isTeamMode()&&!tournamentLeagueMatch()&&(!player.teamProgressById?.[player.teamId]||player.teamProgressById[player.teamId].ownerUid!==player.uid)){msg="Enable your verified team dashboard before starting a new team match. Press Enable dashboard for your team below.";dashboardStatus=msg;page="dashboard";announce(msg,true);render();return}
  if(resumableMatch()&&!confirm("Starting a new match will replace your saved match. Continue?"))return;
@@ -4060,6 +4096,7 @@ function bblStartInnings(s){
  }
 }
 function bblStartFixture(f){
+ SIM_QUIET=false;
  const c=cupGet();
  if(!c)return;
  if(!f||f.result){announce("That match is already finished.",true);return}
@@ -4079,10 +4116,12 @@ function bblStartFixture(f){
   text:"Toss time. Call heads or tails.",log:[],overEndPending:false,result:null,inningsData:[],finishedAt:null
  };
  while(s.myXI.length<11)s.myXI.push({name:"Player "+(s.myXI.length+1),cat:"B3",role:"",cap:false,wk:false});
+ activeCommentaryPack=pickPackForSetting(player.settings?.commentator);
  bblSet(s);
  page="bbl";
  render();
  announce("Toss time for "+c.myTeam+" versus "+oppTeam+". Call heads or tails.",true);
+ playClip("toss",null,()=>speak(s.text),()=>speak(s.text));
 }
 function bblTossCall(call){
  const s=bblGet();
@@ -4224,6 +4263,7 @@ function bblShot(shotKey){
   s.text="OUT! "+how+". "+bat.name+" is out for "+s.batRuns[s.striker]+". Score "+s.score.runs+"/"+s.score.wickets+".";
   s.striker=null;
   bblLog(s,how+". Wicket "+s.score.wickets+"/10, "+bat.name+" out");
+  playClip("out",how);speak(s.text);
  }else{
   let runs=res.r;
   if(bat.cat==="B1"&&runs>0)runs*=2;
@@ -4232,6 +4272,8 @@ function bblShot(shotKey){
   s.text=(res.six?"SIX! ":res.four?"FOUR! ":"")+(runs>0?(runs+" run"+(runs===1?"":"s")+" scored"+(runs!==res.r?" (B1 double runs)":"")+"."):"Dot ball. No run.")+" "+bat.name+" "+s.batRuns[s.striker]+" ("+s.batBalls[s.striker]+"b). Score "+s.score.runs+"/"+s.score.wickets+".";
   if([1,3,5].includes(res.r)&&s.nonStriker!=null){const t=s.striker;s.striker=s.nonStriker;s.nonStriker=t;}
   bblLog(s,(res.six?"six":res.four?"four":runs+" runs")+", "+bat.name+" — "+s.score.runs+"/"+s.score.wickets);
+  playImpact();
+  playClip(res.six?"6":res.four?"4":String(res.r),null,()=>speak(s.text));speak(s.text);
  }
  bblAfterBall(s,out);
 }
@@ -4250,6 +4292,7 @@ function bblDeliver(deliveryKey){
   const why=res.wd?"Wide":res.nbReason==="fulltoss"?"No ball, full toss without a bounce":res.nbReason==="high-b1"?"No ball, high bounce above the red line to a B1 batter":"No ball";
   s.text=why+"! One extra run; the ball is bowled again. Score "+s.score.runs+"/"+s.score.wickets+".";
   bblLog(s,why+", 1 extra run");
+  if(res.nb)playClip("noball",null,()=>speak(s.text));speak(s.text);
   bblSet(s);render();announce(s.text,true);return;
  }
  let out=false;
@@ -4262,6 +4305,7 @@ function bblDeliver(deliveryKey){
   s.text="OUT! "+how+". "+bw.name+" takes the wicket of "+bat.name+". Score "+s.score.runs+"/"+s.score.wickets+".";
   s.striker=null;
   bblLog(s,how+". Wicket "+s.score.wickets+"/10, "+bat.name+" out");
+  playClip("out",how,null,()=>speak(s.text));speak(s.text);
  }else{
   let runs=res.r;
   if(bat.cat==="B1"&&runs>0)runs*=2;
@@ -4271,6 +4315,7 @@ function bblDeliver(deliveryKey){
   s.text=(res.r===6?"SIX conceded. ":res.r===4?"FOUR conceded. ":(runs>0?runs+" run"+(runs===1?"":"s")+" conceded.":"Dot ball. Excellent bowling."))+" "+bat.name+" "+s.batRuns[s.striker]+" ("+s.batBalls[s.striker]+"b). Score "+s.score.runs+"/"+s.score.wickets+".";
   if(res.r%2===1&&s.nonStriker!=null){const t=s.striker;s.striker=s.nonStriker;s.nonStriker=t;}
   bblLog(s,(res.r===6?"six":res.r===4?"four":runs+" runs")+", "+bat.name+" — "+s.score.runs+"/"+s.score.wickets);
+  playClip(res.r===6?"6":res.r===4?"4":String(res.r),null,()=>speak(s.text));speak(s.text);
  }
  bblAfterBall(s,out);
 }
@@ -4298,7 +4343,7 @@ function bblEndInnings(s){
   s.step="inningsBreak";
   const batFirst=s.batting==="user"?s.oppTeam:s.myTeam;
   s.text="Innings break. "+batFirst+" scored "+s.score.runs+" for "+s.score.wickets+" in "+Math.floor(s.score.balls/6)+"."+(s.score.balls%6)+" overs. Target: "+s.target+".";
-  bblSet(s);render();announce(s.text,true);
+  bblSet(s);render();announce(s.text,true);speak(s.text);
   return;
  }
  s.inningsData=[...(s.inningsData||[]),bblInningsSnapshot(s)];
@@ -4330,6 +4375,9 @@ function bblEndInnings(s){
   player.cup=c;saveLocal();pushCloud();
  }
  bblSet(s);render();announce(s.text,true);
+ // Match over: play the win or lose sting once the last ball's commentary ends.
+ const bblWin=tie||winner===s.myTeam;
+ resultAfterFinalClip(bblWin);
 }
 function bblQuit(){
  const s=bblGet();

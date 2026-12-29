@@ -1,3 +1,58 @@
+# Blind Cricket test site update (29 Dec 2026, v8)
+
+Files: `index.html` (guest build, no sign-in, no network calls) aur `sw.js` (cache VERSION v7 -> v8).
+Commit message: "Fix sound playback".
+
+## v8 me kya badla (sound fix)
+1. **Tournament / league "Play ball by ball" me sound ab aata hai:**
+   - Pehle sirf "PLAY VERSUS COMPUTER" / Team Vs Computer wale normal match me commentary
+     aur hit sound bajta tha. Tournament ka ball-by-ball match (BBL screen) me koi bhi audio
+     call hi nahi thi - toss, shot, wicket, no-ball, result, kuch bhi nahi bajta tha.
+     Isi wajah se tournament me "sound hi nahi bajta" lagta tha.
+   - Ab BBL me bhi: toss pe coin sound, har shot pe hit sound + shot commentary (0-6),
+     wicket pe out commentary (dismissal type ke hisaab se), no-ball pe no-ball clip,
+     innings break aur match result pe win/lose sound (aakhri commentary khatam hone ke baad).
+     Commentary band ho to TTS text bolta hai (jaisa normal match me).
+2. **Phone ka pehla tap audio unlock karta hai:**
+   - Pehle page par pehla tap hone se pehle agar koi sound play() hota tha to phone use
+     block kar deta tha aur us ball ki commentary chup rehti thi. Ab pehle tap
+     (pointerdown/touchstart/click/keydown) par ek chhoti silent clip baj kar audio channel
+     khol deti hai, aur AudioContext suspended ho to resume hota hai.
+   - Agar phir bhi kisi play() ko phone "NotAllowedError" se block kare, to game ab
+     "Sound is waiting for a tap" bolta hai aur wahi clip agle tap par dobara try karta hai
+     (impact sound bhi). Pehle wo ball hamesha chup reh jaati thi.
+   - `beep()` (runner cue, win/lose chime) ab suspended AudioContext ko resume karta hai.
+3. **Do chhote audio bugs fix:**
+   - Naya commentary clip start karte waqt purane clip ka `pause` event baad me aata tha aur
+     naye clip ka "talking" state reset kar deta tha (is se TTS aur agla commentary galat
+     behave karte the). Ab late pause event ignore hota hai.
+   - `speak()` (TTS) ab try/catch me hai, to jis browser me speech synthesis na ho wahan
+     bhi ball ka flow nahi rukega.
+   - Simulate ke baad `SIM_QUIET` agar kisi wajah se set reh jaye to sound hamesha band ho
+     jata tha; ab match/BBL start aur page load par `SIM_QUIET` reset hota hai.
+   - `playClip` ka "match done" check sirf match screen par lagta hai, to purane finished
+     match ke baad BBL me sound block nahi hota.
+
+## Test karne ki list (v8, short)
+- Site kholo: https://mysterious-world-internet.github.io/blind-cricket-test/ (ek baar tap
+  karo, phir sound on ho jayega). Phone ka media volume on rakho.
+- Normal match: PLAY VERSUS COMPUTER -> Start Match -> toss pe coin sound -> shot pe hit +
+  commentary.
+- Tournament ball by ball: Menu -> Tournaments -> koi league -> team -> squad -> Start ->
+  "Play this match ball by ball" -> toss pe coin sound -> shot pe hit + commentary ->
+  wicket pe out sound -> match end pe win/lose sound.
+- Settings -> "Test Commentary Play" button se bhi ek clip bajni chahiye.
+- Agar kuch na baje: Settings me "Match commentary audio" aur "Sound effects" tick hain
+  check karo, aur volume sliders 0 na hon.
+
+## Limitations (v8)
+- Phone ke browser/OS ki autoplay policy game control nahi kar sakta; ek tap ke baad hi
+  sound chalta hai (ab pehla tap unlock kar deta hai).
+- `sw.js` abhi bhi page me register nahi hota (jaisa pehle tha), sirf version bump kiya gaya
+  hai taaki cache purana na rahe.
+- Sounds GitHub Pages se aate hain; pehli baar clip load hone me net speed ke hisaab se
+  thoda time lag sakta hai.
+
 # Blind Cricket test site update (29 Dec 2026, v7)
 
 Files: `index.html` (guest build, no sign-in, no network calls) aur `sw.js` (cache VERSION v6 -> v7).
