@@ -1,3 +1,47 @@
+# Blind Cricket test site update (29 Dec 2026, v10)
+
+Files: `index.html` (guest build, no sign-in, no network calls) aur `sw.js` (cache VERSION v9 -> v10).
+Commit message: "Match and tournament win rewards".
+
+## v10 me kya badla (match aur tournament jeetne ke rewards)
+1. **Match jeetne ka reward saaf dikhta hai:** har jeete match me game money (wallet) + XP milte hain.
+   Result screen par bold line: **"You won: +₹XXX and +XX XP."** aur uske neeche breakdown (match reward,
+   win bonus, streak bonus). Screen reader announcement bhi: "You won the match! +₹XXX and +XX XP."
+   Har mode me: solo vs computer, Team Vs Computer, League match, Tournament match (ball by ball),
+   aur tournament ka apna simulated match (doosri teams ke simulated match par koi reward nahi).
+   Simulated apna match = aadha reward (50%), taaki baar baar simulate karke paisa na banaya ja sake.
+2. **Tournament jeetne par bada prize:** champion banne par existing prize + 25% champion bonus,
+   +300 XP, aur ek trophy Trophy Cabinet me. Special announcement: "🏆 Tournament champion! You won
+   <tournament>. Prize ₹X (includes ₹Y champion bonus), +300 XP and a trophy for your cabinet."
+   Runner-up (final haarne par) ko chhota reward: champion base prize ka 30% + 100 XP (sirf ek baar).
+   Ye teeno tournament systems me: naya Tournament wizard (cup), League season final, aur purana
+   quick 3-match tournament.
+3. **Win streak bonus:** lagatar jeetne par bonus. 3rd win se: streak bonus = level ke win reward ka
+   10% × tier (3 wins = 1x, 4 = 2x, 5 = 3x ... max 5x) aur +10 XP per tier. Har match ke baad
+   streak dikhta hai. Haar ya quit par streak 0 ho jata hai; best streak yaad rehta hai.
+   (Level 1, 5-over match: 3rd win par +₹30 aur +10 XP, 5th win par +₹150 aur +50 XP.)
+4. **Reward summary aur history:** Profile aur Career screen me naya Rewards section:
+   total rewards (₹ + XP), matches/wins rewarded, streak bonus total, tournament prizes total,
+   current aur best win streak, trophies; Trophy Cabinet (last 10); Reward History (last 8, last 30 save).
+   Match result popup me bhi "Win streak: X in a row. Best: Y."
+5. **Balance:** shop prices ke hisaab se rakha gaya (Starter Bat ₹100, Premium Bat ₹1000, Team Bus ₹5000,
+   Champion Bike ₹8000, Champion Car ₹15000). Ek 5-over match jeet = ₹300 + win bonus ₹40 (+ salary ₹100).
+6. **Accessibility:** reward lines `role="status"` me hain aur announce() aria-live se bolta hai.
+   Koi network call nahi; purane features waise hi.
+
+## Test karne ki list (v10, short)
+- Solo 5-over match jeeto: result screen par "You won: +₹..." aur "+... XP" dikhna chahiye; announce bhi.
+- Lagatar 2-3 match jeeto: 3rd win par "Streak bonus" line aur "Win streak 3 in a row" announcement.
+- Ek match haaro: koi win bonus/streak bonus nahi, streak 0; result screen par streak 0.
+- New Tournament (cup) kholo: apna match "Play ball by ball" se jeeto -> commentary/result me reward;
+  match list me "You won: +₹... and +... XP."; final jeetkar champion bano -> prize + 25% bonus +
+  300 XP + "Trophy Cabinet" me trophy (Profile/Career me dikhega).
+- Final haarke runner-up bano -> chhota prize + 100 XP dikhna chahiye.
+- Kisi doosri team ka match "Simulate this match" karo -> wallet/XP nahi badhna chahiye.
+- Apna match simulate karo -> aadha reward mile ("simulated match: half reward" likha aayega).
+- Profile ya Career kholo -> Rewards card, Trophy Cabinet aur Reward History dikhni chahiye.
+- Settings se reset ke baad bhi purane features (Leagues, BBL, Shop, My Squad) waise hi chalein.
+
 # Blind Cricket test site update (29 Dec 2026, v9)
 
 Files: `index.html` (guest build, no sign-in, no network calls) aur `sw.js` (cache VERSION v8 -> v9).

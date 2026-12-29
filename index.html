@@ -131,6 +131,7 @@ textarea{display:block;width:100%;min-height:150px;padding:12px;border-radius:12
 <div id="live-urgent" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
 <script type="module">
 
+
 /* ==================================================================
    0. GUEST BUILD - NO SIGN-IN, NO SERVER
    This is the play-test build of Blind Cricket. There is no Google
@@ -440,7 +441,8 @@ const base={
  village:"",state:"",age:null,academy:"",familyBackground:"",blindCategory:"B2",role:"Batsman",
  inventory:{},history:[],achievements:[],
  teamId:"",teamName:"",teamProgressById:{},followedTeams:[],coach:null,matchCheckpoint:null,squad:[],leagueSeason:null,leagueDraft:null,tournamentDraft:null,packTeams:[],packTournaments:[],individualRecords:{},offlineTournament:null,auction:{budget:5000000,players:[]},
- settings:{...DEFAULT_SETTINGS},savedPlayers:[],sharePublicProfile:false,shareLeaderboard:false,shareWealth:false,lifeAssets:[],lifeLedger:[],lastLifeMonth:"",loginReward:{day:"",streak:0},dailyChallengeDay:"",dailyChallengesWon:0,friendScores:{}
+ settings:{...DEFAULT_SETTINGS},savedPlayers:[],sharePublicProfile:false,shareLeaderboard:false,shareWealth:false,lifeAssets:[],lifeLedger:[],lastLifeMonth:"",loginReward:{day:"",streak:0},dailyChallengeDay:"",dailyChallengesWon:0,friendScores:{},
+ winStreak:0,bestWinStreak:0,trophies:[],rewardLedger:[],rewardSummary:{matches:0,wins:0,money:0,xp:0,streakBonus:0,tournamentMoney:0}
 };
 
 function freshProfile(){return JSON.parse(JSON.stringify(base))}
@@ -2041,9 +2043,15 @@ function finishMatch(reason){
  }else{draw=match.playerTotal===match.aiTotal;win=!draw&&match.playerTotal>match.aiTotal;match.result=draw?"DRAW":win?"WIN":"LOSS"}
  match.win=win;
  let lvl=levelData(player.level);
+ ensureRewardFields();
  let coinBonus=win?winCoinBonus():0;
- let reward=(draw?0:win?lvl.win:lvl.loss)+coinBonus;
- let xpGain=draw?25:win?100:25;
+ let newStreak=win?(Number(player.winStreak)||0)+1:0;
+ let streakBonus=win?streakBonusMoney(newStreak,lvl):0;
+ let streakXp=win?streakBonusXp(newStreak):0;
+ let reward=(draw?0:win?lvl.win:lvl.loss)+coinBonus+streakBonus;
+ let xpGain=(draw?25:win?100:25)+streakXp;
+ player.winStreak=newStreak;
+ if(newStreak>(Number(player.bestWinStreak)||0))player.bestWinStreak=newStreak;
  let pRuns=match.playerBatRuns,pWkts=match.playerBowlWickets,pFours=match.playerBatFours,pSixes=match.playerBatSixes;
 
  player.matches++;
@@ -2102,20 +2110,26 @@ function finishMatch(reason){
   if(cur.salary){salaryPaid=cur.salary;player.balance+=salaryPaid}
  }
  const bonusItem=win?awardWinItem():null;
- if(!isTest()&&isTournamentMode(matchSetupState.mode))advanceOfflineTournament(win);
+ let tourReward=null;
+ if(!isTest()&&isTournamentMode(matchSetupState.mode))tourReward=advanceOfflineTournament(win);
  if(matchSetupState.mode==="league")leagueRecordFromMatch(match);
- player.history.push({id:match.id||safeMatchId(),teamId:match.teamId||null,date:Date.now(),result:match.result,runs:pRuns,wickets:pWkts,reward,mode:matchSetupState.mode,format:matchSetupState.format,xpDelta:player.xp-beforeMatch.xp,moneyDelta:player.balance-beforeMatch.balance,before:beforeMatch,after:{balance:player.balance,xp:player.xp,level:player.level,matches:player.matches},moneyBreakdown:{matchReward:reward,salary:matchSalary,dailyBonus,achievementBonus:newAchievements.length*100,levelBonus:levelMoneyBonus,periodicSalary:salaryPaid,tournamentPrize:isTournamentMode(matchSetupState.mode)&&player.offlineTournament?.status==="won"?tournamentInfo()?.prize||0:0}});
+ addRewardToSummary(win?"matchWin":"matchFinish",win?"Match win":"Match result",reward,xpGain,streakBonus);
+ player.history.push({id:match.id||safeMatchId(),teamId:match.teamId||null,date:Date.now(),result:match.result,runs:pRuns,wickets:pWkts,reward,mode:matchSetupState.mode,format:matchSetupState.format,xpDelta:player.xp-beforeMatch.xp,moneyDelta:player.balance-beforeMatch.balance,before:beforeMatch,after:{balance:player.balance,xp:player.xp,level:player.level,matches:player.matches},moneyBreakdown:{matchReward:reward,salary:matchSalary,dailyBonus,achievementBonus:newAchievements.length*100,levelBonus:levelMoneyBonus,periodicSalary:salaryPaid,streakBonus:streakBonus,streak:newStreak,rewardXp:xpGain,tournamentPrize:tourReward?tourReward.money:0,tournamentXp:tourReward?tourReward.xp:0}});
  recordDashboardMatch();attachMatchDeltas(beforeStats);markMatchRecorded();
  if(player.history.length>200)player.history=player.history.slice(-200);
  saveMatchCheckpoint(true);
  matchSaveQueue.then(()=>pushCloud()).catch(x=>console.error("post-match save",x));
 
  const wornOut=wearEquipment();
- match.rewardBreakdown={reward,coinBonus,matchSalary,dailyBonus,bonusItem,xpGain,newBalance:player.balance,newAchievements,leveledUp,salaryPaid,pRuns,pWkts,potm,wornOut};
+ match.rewardBreakdown={reward,winBase:win?lvl.win:0,coinBonus,streakBonus,streak:newStreak,bestStreak:player.bestWinStreak,streakXp,xpGain,matchSalary,dailyBonus,bonusItem,newBalance:player.balance,balanceBefore:beforeMatch.balance,newAchievements,leveledUp,salaryPaid,pRuns,pWkts,potm,wornOut,tournamentReward:tourReward};
  if(match.friendChallengeId){match.friendSubmissionScore=match.friendBatRuns??pRuns;recordFriendScore(match.friendChallengeId,match.friendSubmissionScore)}
  if(!draw)resultAfterFinalClip(win);
  if(leveledUp){setTimeout(()=>{levelUpBeep();announce("Level up! You are now "+leveledUp.title+". Bonus "+money(leveledUp.unlockBonus)+" added. New unlocks: "+leveledUp.unlocks.join(", ")+".",true)},600)}
- announce((draw?"Test match drawn. Neither team won.":win?"You won the match!":"Match complete. You lost.")+" Salary "+money(matchSalary)+"."+(coinBonus?" Win bonus "+money(coinBonus)+".":"")+(bonusItem?" Bonus item "+bonusItem.name+" added to Collection.":""),true);
+ announce((draw?"Test match drawn. Neither team won.":win?("You won the match! +"+money(reward)+" and +"+xpGain+" XP."):("Match complete. You lost. Reward "+money(reward)+"."))
+  +(win&&streakBonus?(" Win streak "+newStreak+" in a row! Streak bonus "+money(streakBonus)+" and +"+streakXp+" XP included."):(win&&newStreak===2?" Win streak: 2 in a row.":""))
+  +" Salary "+money(matchSalary)+"."
+  +(tourReward&&tourReward.text?" "+tourReward.text:"")
+  +(bonusItem?" Bonus item "+bonusItem.name+" added to Collection.":""),true);
  render();
 }
 function closeResultPopup(){
@@ -2298,9 +2312,40 @@ async function beginOfflineTournament(id){
 }
 function advanceOfflineTournament(win){
  let t=player.offlineTournament;
- if(!t||t.status!=="active"||!isTournamentMode(matchSetupState.mode))return;
- if(win){t.wins++;player.tournamentMatchesWon=(player.tournamentMatchesWon||0)+1;if(t.wins>=t.requiredWins){t.status="won";let prize=tournamentInfo()?.prize||0;player.balance+=prize;player.tournamentsWon++;match.text+=" Tournament won. Prize "+money(prize)+".";announce("Tournament won. In-game prize "+money(prize),true)}else t.round++}
- else{t.losses++;t.status="lost";announce("Tournament ended. You may enter again.",true)}
+ if(!t||t.status!=="active"||!isTournamentMode(matchSetupState.mode))return null;
+ ensureRewardFields();
+ const info=tournamentInfo();
+ const label=info?info.name:"Tournament";
+ const basePrize=Number(info?.prize)||0;
+ if(win){
+  t.wins++;player.tournamentMatchesWon=(player.tournamentMatchesWon||0)+1;
+  if(t.wins>=t.requiredWins){
+   t.status="won";
+   const bonus=Math.round(basePrize*0.25),prize=basePrize+bonus,xp=300;
+   player.balance+=prize;player.xp=(Number(player.xp)||0)+xp;
+   player.tournamentsWon=(Number(player.tournamentsWon)||0)+1;
+   addTrophy("Champion: "+label,(info&&info.tier)?info.tier:"");
+   addRewardToSummary("tournamentWin","Tournament champion: "+label,prize,xp);
+   if(match)match.text+=" Tournament won. Prize "+money(prize)+".";
+   const text="🏆 Tournament champion! You won "+label+". Prize "+money(prize)+" (includes "+money(bonus)+" champion bonus), +"+xp+" XP and a trophy for your cabinet.";
+   t.lastReward={type:"champion",money:prize,xp,trophy:true,text};
+   return t.lastReward;
+  }
+  t.round++;
+  return null;
+ }
+ t.losses++;t.status="lost";
+ if(t.requiredWins>1&&t.wins>=t.requiredWins-1&&basePrize>0){
+  const amount=Math.max(100,Math.round(basePrize*0.15)),xp=75;
+  player.balance+=amount;player.xp=(Number(player.xp)||0)+xp;
+  addRewardToSummary("tournamentRunnerUp","Runner-up: "+label,amount,xp);
+  const text="Runner-up in "+label+". Small prize "+money(amount)+" and +"+xp+" XP.";
+  t.lastReward={type:"runnerUp",money:amount,xp,trophy:false,text};
+  return t.lastReward;
+ }
+ const text="Tournament ended. You may enter again.";
+ t.lastReward={type:"lost",money:0,xp:0,trophy:false,text};
+ return t.lastReward;
 }
 function auctionPrice(){return 100000}
 function auctionState(){if(!player.auction||!Array.isArray(player.auction.players))player.auction={budget:5000000,players:[]};return player.auction}
@@ -2483,9 +2528,20 @@ function careerScreen(){
    let icon=state==="locked"?"🔒":"✅";
    return '<div class="card levelcard '+state+'"><b>'+icon+' Level '+l.level+' — '+e(l.title)+'</b><p class="muted">'+e(l.tier)+'</p>'
     +(state==="locked"?'<p style="font-size:12px">Requires: '+reqLine(l.req,player).map(x=>x.need+" "+x.label).join(", ")+'</p>':'<p style="font-size:12px">Unlocks: '+l.unlocks.join(", ")+'</p>');
- }).join("")+'</div></div>';
+ }).join("")+'</div>'+rewardSummaryHtml()+'</div>';
 }
 
+function rewardSummaryHtml(){
+ ensureRewardFields();
+ const sm=player.rewardSummary;
+ const led=player.rewardLedger.slice().reverse().slice(0,8);
+ return '<h2 style="margin-top:20px">Rewards</h2>'
+ +'<div class="card" role="status"><p><b>Total rewards earned: '+money(sm.money)+' and '+sm.xp+' XP.</b></p>'
+ +'<p>Matches rewarded: '+sm.matches+' ('+sm.wins+' wins). Streak bonus total: '+money(sm.streakBonus)+'. Tournament prizes: '+money(sm.tournamentMoney)+'.</p>'
+ +'<p>Current win streak: '+player.winStreak+'. Best win streak: '+player.bestWinStreak+'. Trophies: '+player.trophies.length+'.</p></div>'
+ +(player.trophies.length?'<h2>Trophy Cabinet</h2><div class="grid">'+player.trophies.slice().reverse().slice(0,10).map(t=>'<div class="card"><b>🏆 '+e(t.title)+'</b>'+(t.detail?'<p class="muted">'+e(t.detail)+'</p>':'')+'<p class="muted">'+new Date(t.date).toLocaleDateString()+'</p></div>').join('')+'</div>':'')
+ +(led.length?'<h2>Reward History</h2><div class="log">'+led.map(x=>'<div class="card" style="margin:6px 0"><b>'+e(x.title)+'</b> — '+money(x.money)+', +'+x.xp+' XP<br><span class="muted">'+new Date(x.date).toLocaleString()+'</span></div>').join('')+'</div>':'<p class="muted">No rewards yet. Win a match to start earning.</p>');
+}
 function profileScreen(){
  let av=player.photoURL?'<img class="avatar" style="width:72px;height:72px" src="'+e(player.photoURL)+'" alt="">':'<div class="avatar-fallback" style="width:72px;height:72px;font-size:28px" aria-hidden="true">'+e((player.name||"P").slice(0,1))+'</div>';
  let hasMatches=player.matches>0;
@@ -2511,7 +2567,7 @@ function profileScreen(){
  +'<div class="card" role="status"><h2>Player lookup</h2><p>'+e(GUEST_FEATURE_MSG)+'</p><p>Public profiles, saved players and friend challenges all show other people, so they are off in guest mode.</p></div>' 
  +'<h2 style="margin-top:20px">My Collection</h2>'+collectionGrid()
  +'<h2 style="margin-top:20px">Achievements</h2><div class="grid">'+(player.achievements.length?player.achievements.map(id=>{let a=ACHIEVEMENTS.find(x=>x.id===id);return a?'<div class="card"><b>🏅 '+e(a.name)+'</b><p class="muted">'+e(a.desc)+'</p></div>':''}).join(""):'<p class="muted">No achievements yet.</p>')+'</div>'
- +'<h2 style="margin-top:20px">Match History</h2><div class="log">'+(player.history.length?player.history.slice().reverse().slice(0,20).map(h=>'<div class="card" style="margin:8px 0"><b>'+e(h.result)+'</b> — '+h.runs+' runs, '+h.wickets+' wkts — Reward '+money(h.reward)+'<br><span class="muted">'+new Date(h.date).toLocaleString()+'</span></div>').join(""):"<p class='muted'>No matches yet.</p>")+'</div>'
+ +rewardSummaryHtml()+'<h2 style="margin-top:20px">Match History</h2><div class="log">'+(player.history.length?player.history.slice().reverse().slice(0,20).map(h=>'<div class="card" style="margin:8px 0"><b>'+e(h.result)+'</b> — '+h.runs+' runs, '+h.wickets+' wkts — Reward '+money(h.reward)+'<br><span class="muted">'+new Date(h.date).toLocaleString()+'</span></div>').join(""):"<p class='muted'>No matches yet.</p>")+'</div>'
  +'</div>';
 }
 function editProfileScreen(){
@@ -2949,6 +3005,7 @@ function quitMatch(){
  match.win=false;
  let pRuns=match.playerBatRuns,pWkts=match.playerBowlWickets;
  match.result="QUIT";player.matches++;player.losses++;
+ ensureRewardFields();player.winStreak=0;
  if(isTeamMode(matchSetupState.mode)){
   const selfB=match.teamScore?.batters.find(b=>b.id==="self:"+player.uid),selfW=match.teamScore?.bowlers.find(b=>b.id==="self:"+player.uid);
   player.runs+=selfB?.runs||0;player.wickets+=selfW?.wickets||0;player.fours+=selfB?.fours||0;player.sixes+=selfB?.sixes||0;
@@ -2960,14 +3017,15 @@ function quitMatch(){
   player.dismissals+=soloDismissals();
  }
  recomputeCareerRates(player);
- if(isTournamentMode(matchSetupState.mode))advanceOfflineTournament(false);
+ let quitTourEnd=null;
+ if(isTournamentMode(matchSetupState.mode))quitTourEnd=advanceOfflineTournament(false);
  if(matchSetupState.mode==="league"){match.forfeited=true;leagueRecordFromMatch(match)}
  player.history.push({id:match.id||safeMatchId(),teamId:match.teamId||null,date:Date.now(),result:"QUIT",runs:pRuns,wickets:pWkts,reward:0,mode:matchSetupState.mode,xpDelta:0,moneyDelta:0,before:{balance:player.balance,xp:player.xp,level:player.level,matches:player.matches-1},after:{balance:player.balance,xp:player.xp,level:player.level,matches:player.matches},moneyBreakdown:{}});
  recordDashboardMatch();attachMatchDeltas(beforeStats);markMatchRecorded();if(player.history.length>200)player.history=player.history.slice(-200);
  saveMatchCheckpoint(true);
  matchSaveQueue.then(()=>pushCloud()).catch(x=>console.error("post-match save",x));
  match.rewardBreakdown={reward:0,xpGain:0,newBalance:player.balance,newAchievements:[],leveledUp:null,salaryPaid:0,pRuns,pWkts,potm:false};
- announce("You quit the match. No reward earned.",true);
+ announce("You quit the match. No reward earned."+(quitTourEnd&&quitTourEnd.text?" "+quitTourEnd.text:""),true);
  render();
 }
 function resultPopup(){
@@ -2976,8 +3034,11 @@ function resultPopup(){
  return '<div class="modal-back" role="dialog" aria-modal="true" aria-label="Match result"><div class="modal">'
  +(match.result==="DRAW"?'<h1>Match Drawn</h1><p>Scores tied after the Super Over or Test time ran out. Neither team won.</p>':match.win?'<h1>🎉 CONGRATULATIONS! 🎉</h1><p>You won the match!</p>':player.history.at(-1)?.result==="QUIT"?'<h1>Match Quit</h1><p>You quit this match. No reward.</p>':'<h1>Match Complete</h1><p>You lost the match.</p>')
  +'<p>'+(isTeamMode(matchSetupState.mode)?'Team total runs: ':'Runs: ')+'<b>'+r.pRuns+'</b> · '+(isTeamMode(matchSetupState.mode)?'Team bowling wickets: ':'Wickets: ')+'<b>'+r.pWkts+'</b></p>'
- +'<p>Match Reward: <b>'+money(r.reward)+'</b> (includes win bonus '+money(r.coinBonus||0)+')</p><p>Format salary: <b>'+money(r.matchSalary||0)+'</b></p>'
+ +(r.reward!==undefined?matchRewardHtml({won:!!match.win,simulated:false,money:r.reward,xp:r.xpGain,base:r.winBase,coin:r.coinBonus,streakBonus:r.streakBonus,streak:r.streak}):'')
+ +'<p>Match Reward: <b>'+money(r.reward)+'</b>'+(match.win&&r.winBase!==undefined?' (win '+money(r.winBase||0)+', win bonus '+money(r.coinBonus||0)+(r.streakBonus?', streak bonus '+money(r.streakBonus):'')+')':'')+'</p><p>Format salary: <b>'+money(r.matchSalary||0)+'</b></p>'
  +'<p>XP Earned: <b>'+r.xpGain+' XP</b></p>'
+ +'<p>Win streak: <b>'+(r.streak||0)+'</b> in a row. Best: '+(r.bestStreak||0)+'.</p>'
+ +(r.tournamentReward&&r.tournamentReward.text?'<p role="status"><b>'+e(r.tournamentReward.text)+'</b></p>':'')
  +(r.salaryPaid?'<p>Salary Paid: <b>'+money(r.salaryPaid)+'</b></p>':'')+(r.wornOut&&r.wornOut.length?'<p>Equipment wore out this match: <b>'+e(r.wornOut.join(", "))+'</b>. A worn item gives no stat bonus until you buy it again.</p>':'')
  +(r.dailyBonus?'<p>Daily Challenge: <b>'+money(r.dailyBonus)+'</b></p>':'')
  +(r.newAchievements&&r.newAchievements.length?r.newAchievements.map(a=>'<p>Achievement Unlocked: <b>'+e(a.name)+'</b> - '+money(100)+' bonus</p>').join(""):"")
@@ -3243,11 +3304,111 @@ function cupQualifiers(c){
 function cupAddFixture(c,stage,a,b,ko){
  c.fixtures.push({no:c.fixtures.length+1,stage,a,b,ko:ko||null,result:null});
 }
+/* ---- v10 reward helpers: streaks, trophies, reward history, cup match rewards ---- */
+function ensureRewardFields(){
+ if(!player||typeof player!=="object")return;
+ player.winStreak=Number(player.winStreak)||0;
+ player.bestWinStreak=Math.max(Number(player.bestWinStreak)||0,player.winStreak);
+ if(!Array.isArray(player.trophies))player.trophies=[];
+ if(!Array.isArray(player.rewardLedger))player.rewardLedger=[];
+ const s=(player.rewardSummary&&typeof player.rewardSummary==="object")?player.rewardSummary:{};
+ player.rewardSummary={matches:Number(s.matches)||0,wins:Number(s.wins)||0,money:Number(s.money)||0,xp:Number(s.xp)||0,streakBonus:Number(s.streakBonus)||0,tournamentMoney:Number(s.tournamentMoney)||0};
+}
+function streakTier(streak){return streak>=3?Math.min(5,streak-2):0}
+function streakBonusMoney(streak,lvl){const t=streakTier(streak);if(!t)return 0;const win=Number(lvl&&lvl.win)||300;return Math.round(win*0.1)*t}
+function streakBonusXp(streak){const t=streakTier(streak);return t?t*10:0}
+function addTrophy(title,detail){
+ ensureRewardFields();
+ player.trophies.push({title:String(title||"Tournament"),detail:String(detail||""),date:Date.now()});
+ if(player.trophies.length>50)player.trophies=player.trophies.slice(-50);
+}
+function addRewardToSummary(kind,title,amount,xp,streakBonus){
+ ensureRewardFields();
+ const a=Math.max(0,Math.round(Number(amount)||0)),x=Math.max(0,Math.round(Number(xp)||0));
+ const sm=player.rewardSummary;
+ sm.money+=a;sm.xp+=x;
+ if(kind==="matchWin"){sm.matches++;sm.wins++}
+ else if(kind==="matchFinish"){sm.matches++}
+ if(kind==="matchWin"&&streakBonus)sm.streakBonus+=Math.max(0,Math.round(Number(streakBonus)||0));
+ if(kind==="tournamentWin"||kind==="tournamentRunnerUp")sm.tournamentMoney+=a;
+ player.rewardLedger.push({kind,title:String(title||""),money:a,xp:x,date:Date.now()});
+ if(player.rewardLedger.length>30)player.rewardLedger=player.rewardLedger.slice(-30);
+}
+function cupMatchBaseWin(overs){return Math.max(100,Math.round((Number(overs)||20)*15))}
+function cupMatchCoin(overs){return Math.min(400,Math.max(20,Math.round((Number(overs)||20)*8)))}
+function cupMatchReward(c,f,simulated){
+ ensureRewardFields();
+ if(!c||!c.myTeam||!f||(f.a!==c.myTeam&&f.b!==c.myTeam))return null;
+ const r=f.result;if(!r)return null;
+ const won=!!r.winner&&r.winner===c.myTeam;
+ const base=cupMatchBaseWin(c.overs);
+ const coin=cupMatchCoin(c.overs);
+ const newStreak=won?((Number(player.winStreak)||0)+1):0;
+ player.winStreak=newStreak;
+ if(newStreak>(Number(player.bestWinStreak)||0))player.bestWinStreak=newStreak;
+ if(!won)return {won:false,simulated:!!simulated,money:0,xp:0,streak:0,streakBonus:0};
+ const tier=streakTier(newStreak);
+ const sBonus=Math.round(base*0.1)*tier;
+ const sXp=tier*10;
+ const fullMoney=base+coin+sBonus;
+ const fullXp=100+sXp;
+ const amount=Math.max(25,Math.round(fullMoney*(simulated?0.5:1)));
+ const xp=Math.max(10,Math.round(fullXp*(simulated?0.5:1)));
+ player.balance=(Number(player.balance)||0)+amount;
+ player.xp=(Number(player.xp)||0)+xp;
+ addRewardToSummary("matchWin",(simulated?"Simulated tournament match win: ":"Tournament match win: ")+(c.label||"Tournament"),amount,xp,sBonus);
+ return {won:true,simulated:!!simulated,money:amount,xp,streak:newStreak,streakBonus:sBonus,base:base,coin:coin};
+}
+function matchRewardText(r){
+ if(!r||!r.won)return "";
+ let t="You won: +"+money(r.money)+" and +"+r.xp+" XP."+(r.simulated?" (Simulated match: half match reward.)":"");
+ if(r.streak>=3)t+=" Win streak "+r.streak+" in a row! Streak bonus included.";
+ else if(r.streak===2)t+=" Win streak: 2 in a row.";
+ return t;
+}
+function matchRewardHtml(r){
+ if(!r||!r.won)return "";
+ let h='<p role="status"><b>You won: +'+money(r.money)+' and +'+r.xp+' XP.</b></p>';
+ if(r.base!=null)h+='<p class="muted">Match reward '+money(r.base)+' + win bonus '+money(r.coin||0)+(r.streakBonus?' + streak bonus '+money(r.streakBonus):'')+(r.simulated?' (simulated: half reward)':'')+'</p>';
+ else if(r.simulated)h+='<p class="muted">Simulated match: half match reward.</p>';
+ if(r.streak>=2)h+='<p>Win streak: '+r.streak+' in a row.</p>';
+ return h;
+}
+function cupAddRewardText(c,text){
+ if(!c||!text)return;
+ c.pendingRewardText=(c.pendingRewardText?c.pendingRewardText+" ":"")+text;
+}
+function cupTakeRewardText(c){
+ if(!c||!c.pendingRewardText)return "";
+ const t=c.pendingRewardText;c.pendingRewardText="";return t;
+}
 function cupChampionReward(c){
- const prize=Math.max(2000,Math.round((c.overs||20)*150));
+ ensureRewardFields();
+ const basePrize=Math.max(2000,Math.round((c.overs||20)*150));
+ const bonus=Math.round(basePrize*0.25);
+ const prize=basePrize+bonus;
+ const xp=300;
  player.balance=(Number(player.balance)||0)+prize;
+ player.xp=(Number(player.xp)||0)+xp;
  player.tournamentsWon=(Number(player.tournamentsWon)||0)+1;
- c.prize=prize;
+ c.prize=prize;c.prizeBase=basePrize;c.prizeBonus=bonus;c.prizeXp=xp;
+ addTrophy("Champion: "+(c.label||"Tournament"),(c.overs||20)+" overs a side");
+ addRewardToSummary("tournamentWin","Tournament champion: "+(c.label||"Tournament"),prize,xp);
+ cupAddRewardText(c,"🏆 Tournament champion! You won "+(c.label||"the tournament")+". Prize "+money(prize)+" (includes "+money(bonus)+" champion bonus), +"+xp+" XP and a trophy for your cabinet.");
+}
+function cupRunnerUpReward(c){
+ if(!c||c.runnerUpPaid)return null;
+ if(!c.myTeam||c.champion===c.myTeam||c.runnerUp!==c.myTeam)return null;
+ ensureRewardFields();
+ const basePrize=Math.max(2000,Math.round((c.overs||20)*150));
+ const amount=Math.max(200,Math.round(basePrize*0.3));
+ const xp=100;
+ c.runnerUpPaid=true;c.runnerUpPrize=amount;c.runnerUpXp=xp;
+ player.balance=(Number(player.balance)||0)+amount;
+ player.xp=(Number(player.xp)||0)+xp;
+ addRewardToSummary("tournamentRunnerUp","Runner-up: "+(c.label||"Tournament"),amount,xp);
+ cupAddRewardText(c,"Runner-up in "+(c.label||"the tournament")+". Small prize "+money(amount)+" and +"+xp+" XP.");
+ return {amount,xp};
 }
 function cupAdvance(c){
  let guard=0;
@@ -3265,6 +3426,7 @@ function cupAdvance(c){
     c.runnerUp=wa===wb?null:(wa>wb?t[1]:t[0]);
     if(wa===wb)c.seriesDraw=true;
     if(c.champion===c.myTeam&&c.champion)cupChampionReward(c);
+    else cupRunnerUpReward(c);
     return;
    }
    const quals=cupQualifiers(c);
@@ -3305,6 +3467,7 @@ function cupAdvance(c){
     c.runnerUp=fin.result.winner?(fin.result.winner===fin.a?fin.b:fin.a):null;
     c.status="done";c.stage="done";
     if(c.champion===c.myTeam&&c.champion)cupChampionReward(c);
+    else cupRunnerUpReward(c);
     return;
    }
   }
@@ -3614,15 +3777,23 @@ function cupSimFixture(c,f){
  const winner=sa.r>sb.r?f.a:f.b;
  f.result={aR:sa.r,aB:sa.b,aW:sa.w,bR:sb.r,bB:sb.b,bW:sb.w,winner,tie:false,simulated:true};
  f.result.scorecard=cupSimBuildScorecard(c,f,sa,sb,rnd);
+ if(c.myTeam&&(f.a===c.myTeam||f.b===c.myTeam)){
+  const rw=cupMatchReward(c,f,true);
+  if(rw){f.result.userReward=rw;cupAddRewardText(c,matchRewardText(rw))}
+ }
 }
 function cupFinishFixture(c,f,scoreOf,scorecard){
+ if(f.result)return null;
  const a=scoreOf(f.a),b=scoreOf(f.b);
- if(!a||!b)return;
+ if(!a||!b)return null;
  const tie=a.r===b.r;
  let winner=tie?null:(a.r>b.r?f.a:f.b);
  if(tie&&f.ko)winner=f.a;
  f.result={aR:a.r,aB:a.b,aW:a.w,bR:b.r,bB:b.b,bW:b.w,winner,tie,simulated:false,scorecard:scorecard||null};
+ const rw=cupMatchReward(c,f,false);
+ if(rw)f.result.userReward=rw;
  cupAdvance(c);saveLocal();pushCloud();
+ return rw;
 }
 function cupNextMine(c){
  if(!c||c.status!=="active")return null;
@@ -3636,7 +3807,8 @@ function cupSimOne(no){
  if(!f||f.result){announce("That match is already finished.",true);return}
  cupSimFixture(c,f);cupAdvance(c);saveLocal();pushCloud();
  const next=cupNextMine(c);
- announce("Simulated: "+f.a+" "+f.result.aR+" for "+f.result.aW+", "+f.b+" "+f.result.bR+" for "+f.result.bW+". "+f.result.winner+" won."+(next?(" Your next match: "+next.f.a+" versus "+next.f.b+"."):(c.status==="done"?("Tournament finished. Champion: "+(c.champion||"shared")+"."):"")),true);
+ const rewardNote=cupTakeRewardText(c);
+ announce("Simulated: "+f.a+" "+f.result.aR+" for "+f.result.aW+", "+f.b+" "+f.result.bR+" for "+f.result.bW+". "+f.result.winner+" won."+(next?(" Your next match: "+next.f.a+" versus "+next.f.b+"."):(c.status==="done"?("Tournament finished. Champion: "+(c.champion||"shared")+"."):""))+(rewardNote?" "+rewardNote:""),true);
  render();
 }
 function cupSimUpToMine(){
@@ -3664,6 +3836,7 @@ function cupSimUpToMine(){
  if(after)text=simmed?("Simulated "+simmed+" match"+(simmed===1?"":"es")+" before your match. Your match is ready: "+after.f.a+" versus "+after.f.b+". Press Play ball by ball."):("Your match is already next: "+after.f.a+" versus "+after.f.b+". Nothing before it is left to simulate.");
  else if(c.status==="done")text="Simulated "+(simmed||0)+" matches. Tournament finished. Champion: "+(c.champion||"shared")+".";
  else text=simmed?("Simulated "+simmed+" matches. "+(c.stage==="ko"?"The next knockout round is ready.":"No match of yours is due yet.")):"Nothing is left to simulate.";
+ const rewardNote=cupTakeRewardText(c);if(rewardNote)text+=" "+rewardNote;
  announce(text,true);render();
 }
 function cupSimRest(){
@@ -3677,7 +3850,8 @@ function cupSimRest(){
   if(c.status==="done")break;
  }
  cupAdvance(c);saveLocal();pushCloud();
- announce("Simulated "+(simmed||0)+" matches. "+(c.status==="done"?("Tournament finished. Champion: "+(c.champion||"shared")+"."):"Tournament still running."),true);render();
+ const restRewardNote=cupTakeRewardText(c);
+ announce("Simulated "+(simmed||0)+" matches. "+(c.status==="done"?("Tournament finished. Champion: "+(c.champion||"shared")+"."):"Tournament still running.")+(restRewardNote?" "+restRewardNote:""),true);render();
 }
 function cupXiInfo(sq,names){
  const all=sq?blindSquadPlayers(sq):[];
@@ -3955,6 +4129,7 @@ function cupFixtureRow(c,f){
  }else res="Not played yet.";
  return '<div class="card" style="padding:10px;margin:6px 0"><b>Match '+f.no+': '+e(f.a)+' vs '+e(f.b)+'</b>'+(mine?' <span class="badge">Your match</span>':'')
   +'<p>'+res+'</p>'
+  +(r&&r.userReward&&r.userReward.won?'<p><b>You won: +'+money(r.userReward.money)+' and +'+r.userReward.xp+' XP'+(r.userReward.simulated?' (simulated match: half reward)':'')+'.</b></p>':'')
   +(r?'<div class="row"><button type="button" class="secondary" data-cup-sc="'+f.no+'">Download scorecard</button></div>':'<div class="row"><button type="button" class="secondary" data-cup-sim="'+f.no+'">Simulate this match</button>'+(mine?'<button type="button" data-cup-bbl="'+f.no+'">Play ball by ball</button>':'')+'</div>')+'</div>';
 }
 function cupFixturesHtml(c){
@@ -3975,7 +4150,9 @@ function cupHubScreen(){
  let status;
  if(c.status==="done"){
   status=c.abandoned?'<p role="status">This tournament was closed.</p>'
-   :(c.seriesDraw?'<p role="status">Series drawn '+(c.comp.n)+'.</p>':'<p role="status">Tournament finished. Champion: <strong>'+e(c.champion||"none")+'</strong>.'+(c.champion===c.myTeam?' You won it!'+(c.prize?' In-game prize '+money(c.prize)+'.':''):'')+'</p>');
+   :(c.seriesDraw?'<p role="status">Series drawn '+(c.comp.n)+'.</p>':'<p role="status">Tournament finished. Champion: <strong>'+e(c.champion||"none")+'</strong>.'
+    +(c.champion===c.myTeam?' 🏆 You won it! Prize '+money(c.prize||0)+(c.prizeXp?' and +'+c.prizeXp+' XP':'')+'. Trophy added to your cabinet.':'')
+    +(c.runnerUp===c.myTeam&&c.champion!==c.myTeam&&c.runnerUpPrize?' You were runner-up: '+money(c.runnerUpPrize)+(c.runnerUpXp?' and +'+c.runnerUpXp+' XP':'')+'.':'')+'</p>');
  }else if(next){
   status='<p role="status">'+(c.stage==="ko"?(e(next.f.stage)+': '):"")+'Your next match: <strong>'+e(next.f.a)+' versus '+e(next.f.b)+'</strong> (match '+next.f.no+').</p>';
  }else{
@@ -4405,12 +4582,15 @@ function bblEndInnings(s){
  s.result.scorecard=sc;
  if(c){
   const f=cupFixtureByNo(c,s.fixtureNo);
+  let rw=null;
   if(f&&!f.result){
-   cupFinishFixture(c,f,(team)=>{
+   rw=cupFinishFixture(c,f,(team)=>{
     if(team===c.myTeam)return {r:myRuns,w:myWkts,b:myBalls||c.overs*6};
     return {r:oppRuns,w:oppWkts,b:oppBalls||c.overs*6};
    },sc);
   }
+  if(rw){s.matchReward=rw;const t=matchRewardText(rw);if(t)s.text+=" "+t;}
+  const extra=cupTakeRewardText(c);if(extra)s.text+=" "+extra;
   c.lastResult={fixtureNo:s.fixtureNo,text:s.text,winner,tie};
   player.cup=c;saveLocal();pushCloud();
  }
@@ -4458,7 +4638,8 @@ function bblScreen(){
   return topBar()+'<div class="screen">'+header
    +'<div class="card"><h2>Match result</h2><p>'+e(s.text)+'</p>'
    +'<p>'+e(s.myTeam)+': '+r.myRuns+'/'+r.myWkts+' in '+Math.floor(r.myBalls/6)+'.'+(r.myBalls%6)+' overs</p>'
-   +'<p>'+e(s.oppTeam)+': '+r.oppRuns+'/'+r.oppWkts+' in '+Math.floor(r.oppBalls/6)+'.'+(r.oppBalls%6)+' overs</p></div>'
+   +'<p>'+e(s.oppTeam)+': '+r.oppRuns+'/'+r.oppWkts+' in '+Math.floor(r.oppBalls/6)+'.'+(r.oppBalls%6)+' overs</p>'
+   +(s.matchReward?matchRewardHtml(s.matchReward):'')+'</div>'
    +'<div class="row"><button type="button" id="bblDownloadSummary">Download summary</button>'
    +'<button type="button" id="bblDownloadScorecard">Download scorecard</button>'
    +'<button type="button" class="secondary" id="bblDownloadAll">Download all</button></div>'
@@ -5252,11 +5433,23 @@ function leagueAdvanceFinals(s){
  const fin=(s.finals||[]).find(f=>f.stage==="Final");
  if(fin&&fin.result){
   s.status="done";s.phase="done";s.champion=fin.result.winner;
+  s.runnerUp=fin.result.winner?(fin.result.winner===fin.a?fin.b:fin.a):null;
+  ensureRewardFields();
   if(s.champion===s.myTeam){
-   const prize=Math.max(2000,Math.round((s.overs||20)*400));
-   player.balance+=prize;s.prize=prize;
-   player.tournamentsWon=(player.tournamentsWon||0)+1;
-   announce("You won "+leagueLabel(s.comp)+". In-game prize "+money(prize)+" added.",true);
+   const basePrize=Math.max(2000,Math.round((s.overs||20)*400));
+   const bonus=Math.round(basePrize*0.25),prize=basePrize+bonus,xp=300;
+   player.balance+=prize;player.xp=(Number(player.xp)||0)+xp;s.prize=prize;s.prizeBase=basePrize;s.prizeBonus=bonus;s.prizeXp=xp;
+   player.tournamentsWon=(Number(player.tournamentsWon)||0)+1;
+   addTrophy("Champion: "+leagueLabel(s.comp),s.comp?.e||"");
+   addRewardToSummary("tournamentWin","League champion: "+leagueLabel(s.comp),prize,xp);
+   announce("🏆 You won "+leagueLabel(s.comp)+". Prize "+money(prize)+" (includes "+money(bonus)+" champion bonus), +"+xp+" XP and a trophy.",true);
+  } else if(s.runnerUp===s.myTeam&&!s.runnerUpPaid){
+   s.runnerUpPaid=true;
+   const basePrize=Math.max(2000,Math.round((s.overs||20)*400));
+   const amount=Math.max(200,Math.round(basePrize*0.3)),xp=100;
+   player.balance+=amount;player.xp=(Number(player.xp)||0)+xp;s.runnerUpPrize=amount;s.runnerUpXp=xp;
+   addRewardToSummary("tournamentRunnerUp","League runner-up: "+leagueLabel(s.comp),amount,xp);
+   announce("Runner-up in "+leagueLabel(s.comp)+". Small prize "+money(amount)+" and +"+xp+" XP.",true);
   }
  }
 }
@@ -5365,7 +5558,7 @@ function leagueSimRest(){
  }
  player.leagueSeason=s;saveLocal();pushCloud();
  const next=leagueNextMine(s);
- leagueMsg=s.status==="done"?("Season finished. Champion: "+(s.champion||"none")+"."):next?("Your next match: "+next.f.a+" versus "+next.f.b+". Play it, or simulate the other fixtures."):"The other fixtures are simulated. Your next match is ready.";
+ leagueMsg=s.status==="done"?("Season finished. Champion: "+(s.champion||"none")+"."+(s.champion===s.myTeam?" Prize "+money(s.prize||0)+" and +"+(s.prizeXp||0)+" XP, plus a trophy.":"")+(s.runnerUp===s.myTeam&&s.runnerUpPrize?" Runner-up prize "+money(s.runnerUpPrize)+" and +"+(s.runnerUpXp||0)+" XP.":"")):next?("Your next match: "+next.f.a+" versus "+next.f.b+". Play it, or simulate the other fixtures."):"The other fixtures are simulated. Your next match is ready.";
  announce(leagueMsg,true);render();
 }
 
@@ -5450,7 +5643,7 @@ function leagueSeasonScreen(){
  const next=leagueNextMine(s);
  const mineRow=rows[mine];
  let status;
- if(s.status==="done")status='<p role="status">Season finished. Champion: <strong>'+e(s.champion||"none")+'</strong>.'+(s.prize?' Your prize: '+money(s.prize)+'.':'')+'</p>';
+ if(s.status==="done")status='<p role="status">Season finished. Champion: <strong>'+e(s.champion||"none")+'</strong>.'+(s.prize?' Your prize: '+money(s.prize)+(s.prizeXp?' and +'+s.prizeXp+' XP':'')+'.':'')+(s.runnerUp===s.myTeam&&s.runnerUpPrize?' Runner-up prize: '+money(s.runnerUpPrize)+(s.runnerUpXp?' and +'+s.runnerUpXp+' XP':'')+'.':'')+'</p>';
  else if(next)status='<p role="status">Round '+(s.phase==="rounds"?(s.round+1)+" of "+s.rounds.length:s.phase)+'. Your next match: <strong>'+e(next.f.a)+' versus '+e(next.f.b)+'</strong>.'+(next.kind==="final"?' This is the '+e(next.f.stage)+'.':'')+'</p>';
  else status='<p role="status">No match of yours is due in this round. Simulate the other fixtures to move the season on.</p>';
  return topBar()+nav()+'<div class="screen"><h1>'+e(s.label)+'</h1>'
@@ -5844,4 +6037,5 @@ window.addEventListener("keydown",(ev)=>{
 
 /* ---- Start: straight into the game, no sign-in step ---- */
 startGuest();
+
 </script></body></html>
