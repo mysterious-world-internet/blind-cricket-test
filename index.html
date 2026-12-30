@@ -9,6 +9,9 @@
 <meta name="twitter:title" content="Blind Cricket Pro Ultimate">
 <meta name="twitter:description" content="Play the ultimate blind cricket game.">
 <meta name="theme-color" content="#09241f">
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" type="image/png" href="./icon-192.png">
+<link rel="apple-touch-icon" href="./icon-180.png">
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:linear-gradient(180deg,#2a0a6b 0%,#1a0840 100%);color:#fff;font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;min-height:100vh}
@@ -124,6 +127,19 @@ p{max-width:75ch}
 @media(max-width:600px){.topbar{padding:0 12px}.screen{margin:12px;padding:17px}.card{padding:16px}.sheet{margin:14px 10px 0;padding:18px}.shots{grid-template-columns:repeat(2,minmax(0,1fr))}.row>*{flex:1 1 145px}.nav button{flex:1 1 110px}.logo-text{font-size:clamp(22px,7vw,30px)}.modal{padding:18px}.grid{grid-template-columns:1fr}}
 textarea{display:block;width:100%;min-height:150px;padding:12px;border-radius:12px;border:2px solid #71ac8c;background:#092821;color:#fff8df;font:inherit;resize:vertical;margin:8px 0 16px}textarea:focus{outline:3px solid #e4bc51;outline-offset:2px}
 @media(max-width:600px){.topbar{height:auto;min-height:70px;flex-wrap:wrap;gap:8px;padding-top:8px;padding-bottom:8px}.tb-left{flex:1 1 140px}.tb-sub{flex-wrap:wrap}.tb-right{flex-shrink:0}.modal{max-height:calc(100vh - 32px);overflow:auto}}.notification-count:not(:empty){display:inline-block;min-width:16px;margin-left:2px;color:#fff2b5;font-size:14px;font-weight:700}.screen .bigbtn{background:#153b33;border:2px solid #7ab797;min-height:64px}.screen .bigbtn b{color:#fff7dc;font-size:17px}.screen .bigbtn span{color:#c7d9d0;font-size:13.5px}.home-actions{margin-bottom:6px}
+
+/* ---- v12 simple mode: bigger text and buttons, fewer things on screen ---- */
+.simple-big{min-height:88px;padding:18px 20px}
+.simple-big b{font-size:24px}
+.simple-big span{font-size:14.5px}
+.s-score{font-size:64px;font-weight:900;text-align:center;line-height:1.05;margin:12px 0 2px}
+.s-sub{text-align:center;color:#c9d6e8;font-size:15px;margin:2px 0 10px}
+.s-line{min-height:0;font-size:19px;line-height:1.4;padding:12px 14px;margin:10px 0;text-align:center}
+.simple-shots button{min-height:74px;font-size:20px;font-weight:900}
+.s-hint{font-size:15px;color:#c9d6e8;margin:8px 0 14px}
+.s-toggle{display:flex;gap:12px;align-items:center;font-size:19px;padding:14px 0}
+.s-toggle input{width:28px;height:28px;min-height:28px}
+.screen h1{font-size:26px}
 </style></head><body>
 <a href="#main" class="skip-link">Skip to main content</a>
 <div id="app"></div>
@@ -2364,6 +2380,7 @@ function unlockedFeatureSet(){
 function hasFeature(text){let f=unlockedFeatureSet();for(const x of f)if(x.toLowerCase().includes(text.toLowerCase()))return true;return false}
 
 function topBar(){
+ if(SIMPLE_UI)return simpleTopBar();
  let av=player.photoURL?'<img class="avatar" src="'+e(player.photoURL)+'" alt="">':'<div class="avatar-fallback" aria-hidden="true">'+e((player.name||"P").slice(0,1).toUpperCase())+'</div>';
  return '<header class="topbar">'
  +'<div class="tb-left">'+av+'<div><div class="tb-name">'+e(player.name)+'</div><div class="tb-sub"><span>Lvl '+player.level+'</span><span>⭐</span><span>'+money(player.balance)+'</span></div></div></div>'
@@ -2375,6 +2392,7 @@ function topBar(){
  +'</div></header>';
 }
 function menuOverlay(){
+ if(SIMPLE_UI)return"";
  if(!menuOpen)return"";
  const items=[
   ["home","Home"],["matchSetup","Play Match"],["career","Career"],["profile","Profile"],["shop","Shop"],["life","Virtual Life"],["individualRecords","XI Records"],
@@ -3933,6 +3951,7 @@ function cupPickLeagueGo(idx){
  const c=cupLeagueByIndex(idx);
  if(!c){announce("That tournament could not be opened. Choose another one.",true);return}
  cupDraftSet({leagueIdx:String(idx),team:"",xi:[]});
+ cupSquadFilter="ALL";
  cupGoStep(2);
 }
 function cupPickTeam(name){
@@ -4115,7 +4134,7 @@ function cupStepSquad(entry,team){
  const d=cupDraftGet();
  const chosen=new Set(d.xi);
  const info=cupXiInfo(sq,d.xi);
- const filter=["ALL","B1","B2","B3"].includes(cupSquadFilter)?cupSquadFilter:"ALL";
+ const filter=(typeof cupSquadFilter!=="undefined"&&["ALL","B1","B2","B3"].includes(cupSquadFilter))?cupSquadFilter:"ALL";
  const shown=ps.filter(p=>filter==="ALL"||p.cat===filter);
  const rows=shown.map(p=>{
   const id="cupxi"+ps.indexOf(p);
@@ -4234,7 +4253,7 @@ function cupHubScreen(){
 }
 function tournamentsScreen(){
  const cup=cupGet();
- if(cup)return cupHubScreen();
+ if(cup)return SIMPLE_UI?cupHubSimple():cupHubScreen();
  const d=cupDraftGet();
  const entry=d.leagueIdx!==null&&d.leagueIdx!==""?cupLeagueByIndex(Number(d.leagueIdx)):null;
  let step=entry?d.step:1;
@@ -4816,7 +4835,8 @@ function cupXiOpen(){
  announce("Choose XI for next match. "+cupXiPick.length+" of 11 selected.",true);
 }
 function cupXiToggle(name,checked){
- if(!Array.isArray(cupXiPick))return;
+ const c0=cupActive();
+ if(!Array.isArray(cupXiPick))cupXiPick=c0?(c0.xi||[]).map(p=>p.name):[];
  if(checked){
   if(!cupXiPick.includes(name)){
    if(cupXiPick.length>=11){announce("Only 11 players. Untick one first.",true);render();return}
@@ -4831,7 +4851,8 @@ function cupXiToggle(name,checked){
 }
 function cupXiSave(){
  const c=cupActive();
- if(!c||!Array.isArray(cupXiPick))return;
+ if(!c)return;
+ if(!Array.isArray(cupXiPick))cupXiPick=(c.xi||[]).map(p=>p.name);
  const sq=cupTeamSquadById(c,c.myTeam);
  const info=cupXiInfo(sq,cupXiPick);
  if(info.sel.length!==11){announce("Choose exactly 11 players. You have "+info.sel.length+".",true);return}
@@ -4851,7 +4872,7 @@ function cupXiScreen(){
  const ps=sq?blindSquadPlayers(sq):[];
  const pick=new Set(Array.isArray(cupXiPick)?cupXiPick:(c.xi||[]).map(p=>p.name));
  const stats=cupPlayerStats(c);
- const filter=["ALL","B1","B2","B3"].includes(cupXiFilter)?cupXiFilter:"ALL";
+ const filter=(typeof cupXiFilter!=="undefined"&&["ALL","B1","B2","B3"].includes(cupXiFilter))?cupXiFilter:"ALL";
  const shown=ps.filter(p=>filter==="ALL"||p.cat===filter);
  const info=cupXiInfo(sq,Array.from(pick));
  const nx=cupNextMine(c);
@@ -4961,6 +4982,7 @@ function perfRecordTeamRows(keys,batters,bowlers,team){
 }
 function perfRecordTeamMatch(){
  if(!match||!match.teamScore||!isTeamMode(matchSetupState.mode))return;
+ if(typeof isTest==="function"&&isTest())return;
  const key="tm:"+String(match.id||"");
  if(perfKeySeen(key))return;
  perfMarkSeen(key);
@@ -5084,6 +5106,231 @@ async function deleteMyAccount(){
  finally{deleteBusy=false}
 }
 
+
+/* ==================================================================
+   45. v12: SIMPLE UI (APK-ready). Fewer screens, bigger text/buttons.
+   Every advanced screen stays in the code below; this UI just does not
+   link to it, so only PLAY, TOURNAMENT, TOP PERFORMERS and Settings
+   are on the home screen.
+   ================================================================== */
+const SIMPLE_UI=true;
+const SIMPLE_HIDDEN_PAGES=new Set(["more","matchSetup","career","profile","mycollection","shop","life","individualRecords","selectXI","leaderboard","friends","teamCreate","mySquad","teamVsTeam","dataSources","coach","dashboard","leagues","squadPack","ibplAuction","notifications","help","admin","editProfile","resume"]);
+
+function simpleTopBar(){
+ return '<header class="topbar"><div class="tb-left"><div><div class="tb-name">'+e(player.name)+'</div><div class="tb-sub"><span>'+money(player.balance)+'</span></div></div></div></header>';
+}
+function homeSimple(){
+ const ri=cupResumeInfo();
+ return simpleTopBar()
+ +'<div class="logo-wrap"><div class="logo-emoji" aria-hidden="true">BC</div><h1 class="logo-text" style="margin:0">BLIND CRICKET</h1><div class="logo-base"></div></div>'
+ +'<div class="sheet"><div class="sheet-handle"></div>'
+ +'<div class="home-actions" role="group" aria-label="Main options">'
+ +'<button class="bigbtn simple-big" id="quickPlay"><b>PLAY</b><span>Quick match vs computer</span></button>'
+ +'<button class="bigbtn simple-big" data-p="tournaments"><b>TOURNAMENT</b><span>Choose a tournament and play</span></button>'
+ +'<button class="bigbtn simple-big" data-p="topPerformers"><b>TOP PERFORMERS</b><span>Top run-scorers and wicket-takers</span></button>'
+ +'</div>'
+ +(ri?'<p><button type="button" class="secondary" id="resumeTournamentHome" style="width:100%;min-height:52px">'+e(ri.text)+'</button></p>':'')
+ +(resumableMatch()?'<p><button type="button" class="secondary" id="resumeHome" style="width:100%;min-height:52px">Resume Saved Match</button></p>':'')
+ +'<p><button type="button" class="secondary" data-p="settings" id="homeSettings" style="width:100%;min-height:52px">Settings</button></p>'
+ +'</div>';
+}
+function startQuickMatch(){
+ matchSetupState={overs:5,format:"T20",innings:2,wicketsLimit:5,mode:"cpu",toss:"H"};
+ startMatch();
+}
+function simpleSettingsScreen(){
+ const snd=!!(player.settings.commentary||player.settings.sfx);
+ return simpleTopBar()+'<div class="screen simple-settings"><h1 id="settingsHeading" tabindex="-1">Settings</h1>'
+ +'<label class="s-toggle"><input id="s_sound" type="checkbox" '+(snd?'checked':'')+'> Sound on (commentary and effects)</label>'
+ +'<label class="s-toggle"><input id="s_tts" type="checkbox" '+(player.settings.tts?'checked':'')+'> Voice announcement (TTS) on</label>'
+ +'<button id="saveSimpleSettings" style="width:100%;min-height:56px;font-size:18px">Save</button>'
+ +'<p><button type="button" class="secondary" style="width:100%;min-height:52px" data-p="home">Home</button></p></div>';
+}
+function saveSimpleSettings(){
+ const sndEl=document.getElementById("s_sound"),ttsEl=document.getElementById("s_tts");
+ const snd=!!(sndEl&&sndEl.checked);
+ const tts=!!(ttsEl&&ttsEl.checked);
+ player.settings.commentary=snd;player.settings.sfx=snd;player.settings.tts=tts;
+ saveLocal();
+ msg="Settings saved.";
+ announce("Settings saved. Sound "+(snd?"on":"off")+", voice announcement "+(tts?"on":"off")+".",true);
+ pushCloud();
+ render();
+}
+function tossSimpleScreen(){
+ return '<div class="screen"><h1 id="tossChoiceHeading" tabindex="-1">You won the toss</h1><p class="s-hint">Choose bat or bowl first.</p>'
+ +'<button type="button" class="bigbtn simple-big" id="chooseBatFirst"><b>Bat first</b><span>Bat pehle</span></button>'
+ +'<button type="button" class="bigbtn simple-big" id="chooseBowlFirst"><b>Bowl first</b><span>Bowl pehle</span></button>'
+ +'<p><button type="button" class="secondary" id="quitMatchBtn">Quit match</button></p></div>';
+}
+function resultSimplePopup(){
+ menuOpen=false;
+ let r=match.rewardBreakdown||{};
+ const quit=player.history.at(-1)?.result==="QUIT";
+ const head=match.result==="DRAW"?"Match Drawn":match.win?"You Won!":quit?"Match Quit":"You Lost";
+ return '<div class="modal-back" role="dialog" aria-modal="true" aria-label="Match result"><div class="modal">'
+ +'<h1>'+head+'</h1>'
+ +'<p>Runs <b>'+r.pRuns+'</b> · Wickets <b>'+r.pWkts+'</b></p>'
+ +(r.reward!==undefined?'<p class="s-reward">Reward <b>'+money(r.reward)+'</b> · <b>'+(r.xpGain||0)+' XP</b></p>':'')
+ +(r.leveledUp?'<p>Level up: '+e(r.leveledUp.title)+'</p>':'')
+ +(r.tournamentReward&&r.tournamentReward.text?'<p role="status"><b>'+e(r.tournamentReward.text)+'</b></p>':'')
+ +'<button id="continueBtn" style="width:100%;min-height:56px;font-size:18px">Continue</button>'
+ +'<p><button type="button" class="secondary" id="downloadScorecardBtn">Download scorecard</button></p>'
+ +'</div></div>';
+}
+function matchSimpleScreen(){
+ if(match.done)return resultSimplePopup();
+ if(match.awaitingTossChoice)return tossSimpleScreen();
+ const side=match.current,inn=currentInnings();
+ const overLine=isTest()?("Over "+Math.floor(match.testBallsUsed/6)+"."+(match.testBallsUsed%6)+" of 450"):("Over "+Math.floor(inn.balls/6)+"."+(inn.balls%6)+" of "+matchSetupState.overs);
+ let extra="";
+ if(isTeamMode(matchSetupState.mode)&&side==="player"&&match.teamBatting?.awaitingBatter){
+  const opts=availableTeamBatters();
+  extra='<h2>Choose your batter</h2>'+opts.map(({p,i})=>'<button type="button" class="bigbtn" data-next-batter="'+i+'"><b>'+e(p.name)+'</b><span>'+e(p.cat)+(p.cap?" · Captain":"")+(p.wk?" · WK":"")+'</span></button>').join("");
+ }
+ if(isTeamMode(matchSetupState.mode)&&side==="ai"&&match.teamBowling?.selected==null){
+  const choices=bowlerChoices();
+  extra='<h2>Choose your bowler</h2>'+choices.map(({p,i,r})=>'<button type="button" class="bigbtn" data-select-bowler="'+i+'"><b>'+e(p.name)+'</b><span>'+e(p.cat)+' · '+r.overs+' overs</span></button>').join("");
+ }
+ let controls;
+ if(side==="player"){
+  controls='<h2>Choose your shot</h2><div class="shots simple-shots">'
+   +'<button data-shot="zero" aria-keyshortcuts="Alt+0" aria-label="0 runs, unless out">0 Runs</button>'
+   +'<button data-shot="single" aria-keyshortcuts="Alt+1">1 Run</button>'
+   +'<button data-shot="double" aria-keyshortcuts="Alt+2">2 Runs</button>'
+   +'<button data-shot="three" aria-keyshortcuts="Alt+3">3 Runs</button>'
+   +'<button data-shot="four" aria-keyshortcuts="Alt+4" aria-label="4 runs, unless out">4 Runs</button>'
+   +'<button data-shot="five" aria-keyshortcuts="Alt+5">5 Runs</button>'
+   +'<button data-shot="six" aria-keyshortcuts="Alt+6" aria-label="6 runs, unless out">6 Runs</button>'
+   +'</div><p class="s-hint">Pick 0 to 6. B1 batters score double.</p>';
+ }else{
+  controls='<h2>Choose your delivery</h2><div class="shots simple-shots">'
+   +'<button data-ball="bounce" aria-keyshortcuts="Alt+1" aria-label="Underarm bounce, good length, legal delivery">Underarm bounce</button>'
+   +'<button data-ball="skid" aria-keyshortcuts="Alt+2" aria-label="Low skid, fast underarm, legal delivery">Low skid</button>'
+   +'<button data-ball="loop" aria-keyshortcuts="Alt+3" aria-label="Flighted loop, slow underarm, legal delivery">Flighted loop</button>'
+   +'<button data-ball="high" aria-keyshortcuts="Alt+4" aria-label="High bounce, no ball if the batter is B1">High bounce</button>'
+   +'<button data-ball="fulltoss" aria-keyshortcuts="Alt+5" aria-label="Full toss with no bounce, a no ball">Full toss</button>'
+   +'<button data-ball="wide" aria-keyshortcuts="Alt+6" aria-label="Wide, one extra run">Wide</button>'
+   +'</div><p class="s-hint">High bounce is a no ball to a B1 batter.</p>';
+ }
+ const chase=(match.target!=null&&match.innings>1)?(' · Target '+match.target):'';
+ return '<div class="screen simple-match"><h1 id="matchHeading" tabindex="-1">'+(side==="player"?"You Are Batting":"You Are Bowling")+'</h1>'
+ +'<div class="s-score" aria-label="Score '+inn.runs+' for '+inn.wickets+'">'+inn.runs+'/'+inn.wickets+'</div>'
+ +'<p class="s-sub">'+overLine+chase+(match.superOver?' · Super Over':'')+'</p>'
+ +'<div class="commentary s-line">'+e(match.text)+'</div>'
+ +extra+'<div id="matchActions">'+controls+'</div>'
+ +'<p><button type="button" class="secondary" id="quitMatchBtn">Quit Match</button></p></div>';
+}
+function cupHubSimple(){
+ const c=cupGet();
+ if(!c)return cupStepLeague();
+ const next=cupNextMine(c);
+ const liveB=bblLive();
+ let status;
+ if(c.status==="done"){
+  status=c.abandoned?'<p role="status">This tournament was closed.</p>'
+   :(c.seriesDraw?'<p role="status">Series drawn.</p>':'<p role="status">Tournament finished. Champion: <strong>'+e(c.champion||"none")+'</strong>.'
+    +(c.champion===c.myTeam?' You won it! Prize '+money(c.prize||0)+'.':'')+'</p>');
+ }else if(liveB){
+  status='<p role="status">Match '+liveB.fixtureNo+' in progress: '+e(bblScoreLine(liveB))+'</p>';
+ }else if(next){
+  status='<p role="status">Your next match: <strong>'+e(next.f.a)+' versus '+e(next.f.b)+'</strong> (match '+next.f.no+').</p>';
+ }else{
+  status='<p role="status">No match of yours is due. Simulate the remaining matches.</p>';
+ }
+ return simpleTopBar()+'<div class="screen"><h1 id="tourStepHeading" tabindex="-1">'+e(c.label)+'</h1>'
+ +'<p>You are <strong>'+e(c.myTeam)+'</strong> · '+e(c.fmt.label)+' · '+c.overs+' overs</p>'
+ +status
+ +'<div class="row">'
+ +(c.status==="active"&&liveB?'<button type="button" id="cupResumeBBL" style="width:100%;min-height:58px;font-size:18px">Resume match</button>':'')
+ +(c.status==="active"&&!liveB&&next?'<button type="button" id="cupPlayBBL" style="width:100%;min-height:58px;font-size:18px">Play this match ball by ball</button>':'')
+ +(c.status==="active"&&!liveB&&next?'<button type="button" class="secondary" style="width:100%;min-height:52px" id="cupChangeXI">Change XI for next match</button>':'')
+ +(c.status==="active"&&next?'<button type="button" class="secondary" id="cupSimUpTo">Simulate up to my match</button>':'')
+ +(c.status==="active"&&!next?'<button type="button" id="cupSimRest">Simulate the remaining matches</button>':'')
+ +(c.status==="active"&&next?'<button type="button" class="secondary" id="cupSimRest">Simulate all remaining matches</button>':'')
+ +(c.status==="active"?'<button type="button" class="danger" id="cupQuit">Close this tournament</button>':'<button type="button" id="cupNewTournament">Start a new tournament</button>')
+ +'</div>'
+ +'<details><summary style="padding:10px 0;font-size:17px"><b>Points table</b></summary>'+cupTableHtml(c)+'</details>'
+ +'<details><summary style="padding:10px 0;font-size:17px"><b>Match list</b></summary>'+cupFixturesHtml(c)+'</details>'
+ +'<p><button type="button" class="secondary" style="width:100%;min-height:52px" data-p="home">Home</button></p></div>';
+}
+function bblSimpleScreen(){
+ const s=bblGet();
+ if(!s)return tournamentsScreen();
+ const heading="Match "+s.fixtureNo+": "+s.myTeam+" vs "+s.oppTeam;
+ const h1='<h1 id="bblStepHeading" tabindex="-1">'+e(heading)+'</h1>';
+ if(s.step==="done"&&s.result){
+  const r=s.result;
+  return '<div class="screen simple-match">'+h1
+   +'<div class="commentary s-line">'+e(s.text)+'</div>'
+   +'<p class="s-sub">'+e(s.myTeam)+': '+r.myRuns+'/'+r.myWkts+' · '+e(s.oppTeam)+': '+r.oppRuns+'/'+r.oppWkts+'</p>'
+   +(s.matchReward?matchRewardHtml(s.matchReward):'')
+   +'<div class="row"><button type="button" id="bblFinish" style="width:100%;min-height:56px;font-size:18px">Back to the tournament</button></div>'
+   +'<p><button type="button" class="secondary" id="bblDownloadScorecard">Download scorecard</button></p></div>';
+ }
+ let body="";
+ if(s.step==="toss"){
+  body='<h2>Toss</h2><p class="s-hint">Call heads or tails.</p><div class="row"><button type="button" data-bbl-call="H">Heads</button><button type="button" data-bbl-call="T">Tails</button></div>';
+ }else if(s.step==="tossChoice"){
+  body='<h2>You won the toss</h2><p class="s-hint">Choose bat or bowl first.</p><div class="row"><button type="button" id="bblBatFirst">Bat first</button><button type="button" id="bblBowlFirst">Bowl first</button></div>';
+ }else if(s.step==="striker"){
+  const xi=bblXIFor(s);
+  const used=new Set((s.out||[]));
+  body='<h2>Choose striker</h2><label for="bblStrikerSel">Striker</label><select id="bblStrikerSel" style="width:100%">'+xi.map((p,i)=>used.has(i)?"":bblPlayerOption(p,i)).join("")+'</select>'
+   +'<p><button type="button" id="bblSetStriker" style="width:100%;min-height:52px">Set striker</button></p>';
+ }else if(s.step==="nonstriker"){
+  const xi=bblXIFor(s);
+  const used=new Set([s.striker,...(s.out||[])]);
+  body='<h2>Choose non-striker</h2><label for="bblNonStrikerSel">Non-striker</label><select id="bblNonStrikerSel" style="width:100%">'+xi.map((p,i)=>used.has(i)?"":bblPlayerOption(p,i)).join("")+'</select>'
+   +'<p><button type="button" id="bblSetNonStriker" style="width:100%;min-height:52px">Set non-striker</button></p>';
+ }else if(s.step==="bowler"){
+  const ch=bblBowlerChoices(s);
+  const over=Math.floor(s.score.balls/6)+1;
+  body='<h2>Choose bowler for over '+over+'</h2><p class="s-sub">'+e(bblScoreLine(s))+'</p>'
+   +'<label for="bblBowlerSel">Bowler</label><select id="bblBowlerSel" style="width:100%">'+ch.map(c=>bblPlayerOption(c.p,c.i,c.p.name+(c.p.cap?" (C)":"")+" — "+c.p.cat+", "+blindRoleLabel(c.p.role)+" — "+c.overs+" of "+c.cap+" overs used")).join("")+'</select>'
+   +'<p><button type="button" id="bblSetBowler" style="width:100%;min-height:52px">Set bowler</button></p>';
+ }else if(s.step==="batter"){
+  const av=bblAvailableBatters(s);
+  body='<h2>Choose next batter</h2><label for="bblBatterSel">Next batter</label><select id="bblBatterSel" style="width:100%">'+av.map(x=>bblPlayerOption(x.p,x.i)).join("")+'</select>'
+   +'<p><button type="button" id="bblSetBatter" style="width:100%;min-height:52px">Set batter</button></p>';
+ }else if(s.step==="inningsBreak"){
+  const f=s.firstScore||{runs:0,wickets:0,balls:0};
+  body='<h2>Innings break</h2><p class="s-line">First innings: '+f.runs+'/'+f.wickets+' in '+Math.floor(f.balls/6)+'.'+(f.balls%6)+' overs.</p>'
+   +'<p class="s-hint">'+e(s.batting==="user"?("You need "+s.target+" runs to win."):(s.oppTeam+" need "+s.target+" runs to win."))+'</p>'
+   +'<button type="button" id="bblStart2" style="width:100%;min-height:56px;font-size:18px">Start the second innings</button>';
+ }else{
+  const xi=bblXIFor(s);
+  const str=s.striker!=null?xi[s.striker]:null,ns=s.nonStriker!=null?xi[s.nonStriker]:null;
+  const bw=s.bowlerIdx!=null?bblBowlXI(s)[s.bowlerIdx]:null;
+  const who=(str?e(str.name)+" "+s.batRuns[s.striker]+" ("+s.batBalls[s.striker]+"b)":"—")
+   +(ns?" · "+e(ns.name)+" "+s.batRuns[s.nonStriker]:'')
+   +(bw?" · Bowl "+e(bw.name):'');
+  body='<div class="s-score" aria-label="Score '+s.score.runs+' for '+s.score.wickets+'">'+s.score.runs+'/'+s.score.wickets+'</div>'
+   +'<p class="s-sub">Over '+Math.floor(s.score.balls/6)+'.'+(s.score.balls%6)+' of '+s.overs+(s.target?' · Target '+s.target:'')+'</p>'
+   +'<div class="commentary s-line">'+e(s.text||"")+'</div>'
+   +'<p class="s-sub">'+who+'</p>';
+  if(s.batting==="user"){
+   body+='<div id="matchActions"><h2>Choose your shot</h2><div class="shots simple-shots">'
+    +'<button data-bbl-shot="zero" aria-label="0 runs, unless out">0 Runs</button>'
+    +'<button data-bbl-shot="single">1 Run</button><button data-bbl-shot="double">2 Runs</button><button data-bbl-shot="three">3 Runs</button>'
+    +'<button data-bbl-shot="four" aria-label="4 runs, unless out">4 Runs</button>'
+    +'<button data-bbl-shot="five">5 Runs</button><button data-bbl-shot="six" aria-label="6 runs, unless out">6 Runs</button>'
+    +'</div><p class="s-hint">Pick 0 to 6. B1 batters score double.</p></div>';
+  }else{
+   body+='<div id="matchActions"><h2>Choose your delivery</h2><div class="shots simple-shots">'
+    +'<button data-bbl-deliv="bounce" aria-label="Underarm bounce, good length, legal delivery">Underarm bounce</button>'
+    +'<button data-bbl-deliv="skid" aria-label="Low skid, fast underarm, legal delivery">Low skid</button>'
+    +'<button data-bbl-deliv="loop" aria-label="Flighted loop, slow underarm, legal delivery">Flighted loop</button>'
+    +'<button data-bbl-deliv="high" aria-label="High bounce, no ball if the batter is B1">High bounce</button>'
+    +'<button data-bbl-deliv="fulltoss" aria-label="Full toss with no bounce, a no ball">Full toss</button>'
+    +'<button data-bbl-deliv="wide" aria-label="Wide, one extra run">Wide</button>'
+    +'</div><p class="s-hint">High bounce is a no ball to a B1 batter.</p></div>';
+  }
+ }
+ return '<div class="screen simple-match">'+h1+(body||'')
+  +'<p><button type="button" class="secondary" id="bblQuit">Quit match</button></p></div>';
+}
+
 /* ---------------- Render dispatcher state (kept from the original build) ---------------- */
 let lastRenderedPage=null,lastDialogLabel=null,dialogReturnFocus=null,matchPromptFocusPending=false;
 function focusToken(el){
@@ -5149,6 +5396,7 @@ window.addEventListener("keydown",ev=>{
 function renderContent(){
  if(booting){loadingScreen();return}
  if(!auth.currentUser){authScreen();return}
+ if(SIMPLE_UI&&SIMPLE_HIDDEN_PAGES.has(page))page="home";
  if(page==="privacy"){privacyScreen();return}
  if(page==="onboarding"){onboardingScreen();return}
  if(page==="loadError"){
@@ -5157,7 +5405,7 @@ function renderContent(){
   return;
  }
  let body;
- if(page==="home")body=homeHandCricket();
+ if(page==="home")body=SIMPLE_UI?homeSimple():homeHandCricket();
  else if(page==="more")body=moreScreen();
  else if(page==="help")body=helpScreen();
  else if(page==="career")body=careerScreen();
@@ -5169,11 +5417,11 @@ function renderContent(){
  else if(page==="life")body=lifeScreen();
  else if(page==="individualRecords")body=individualRecordsScreen();
  else if(page==="selectXI")body=selectionXIScreen();
- else if(page==="settings")body=settingsScreen();
+ else if(page==="settings")body=SIMPLE_UI?simpleSettingsScreen():settingsScreen();
  else if(page==="leaderboard")body=leaderboardScreen();
  else if(page==="friends")body=friendsScreen();
  else if(page==="matchSetup")body=matchSetupScreen();
- else if(page==="match")body=match?matchScreen():homeHandCricket();
+ else if(page==="match")body=match?(SIMPLE_UI?matchSimpleScreen():matchScreen()):(SIMPLE_UI?homeSimple():homeHandCricket());
  else if(page==="teamCreate")body=teamCreateScreen();
  else if(page==="mySquad")body=mySquadScreen();
  else if(page==="teamVsTeam")body=teamVsTeamScreen();
@@ -5181,7 +5429,7 @@ function renderContent(){
  else if(page==="coach")body=coachScreen();
  else if(page==="dashboard")body=dashboardScreen();
  else if(page==="tournaments")body=tournamentsScreen();
- else if(page==="bbl")body=bblScreen();
+ else if(page==="bbl")body=SIMPLE_UI?bblSimpleScreen():bblScreen();
  else if(page==="cupXI")body=cupXiScreen();
  else if(page==="topPerformers")body=topPerformersScreen();
  else if(page==="leagues")body=leagueScreen();
@@ -5190,7 +5438,7 @@ function renderContent(){
  else if(page==="resume")body=resumeScreen();
  else if(page==="resumeTournament")body=tournamentsScreen();
  else if(page==="notifications")body=notificationScreen();
- else body=homeHandCricket();
+ else body=SIMPLE_UI?homeSimple():homeHandCricket();
  root.innerHTML='<div class="wrap"><main id="main" tabindex="-1">'+(msg?'<div class="notice">'+e(msg)+'</div>':'')+body+'</main></div>'+(match?.done?"":menuOverlay());
  bind();
 }
@@ -5261,6 +5509,8 @@ function bind(){
   if(mode)matchSetupState.mode=mode;
   page=b.dataset.p;msg="";menuOpen=false;render();if(page==="home"||page==="notifications")setTimeout(()=>autoCollectGifts(),100);if(page==="shop")refreshTrades();if(page==="leaderboard")loadLeaderboard();if(page==="friends"||page==="notifications")refreshFriendChallenges();
  });
+ let quickPlayBtn=document.getElementById("quickPlay");if(quickPlayBtn)quickPlayBtn.onclick=startQuickMatch;
+ let sSaveBtn=document.getElementById("saveSimpleSettings");if(sSaveBtn)sSaveBtn.onclick=saveSimpleSettings;
  let menuBtn=document.getElementById("menuBtn");if(menuBtn)menuBtn.onclick=()=>{if(match?.done){menuOpen=false;return}menuOpen=!menuOpen;render()};
  let closeMenu=document.getElementById("closeMenu");if(closeMenu)closeMenu.onclick=()=>{menuOpen=false;render()};
  let menuBack=document.getElementById("menuBack");if(menuBack)menuBack.onclick=(ev)=>{if(ev.target===menuBack){menuOpen=false;render()}};
@@ -6323,5 +6573,10 @@ window.addEventListener("keydown",(ev)=>{
 
 /* ---- Start: straight into the game, no sign-in step ---- */
 startGuest();
+
+/* ---- PWA: keep the game and its sounds available offline ---- */
+if(typeof navigator!=="undefined"&&"serviceWorker" in navigator){
+ window.addEventListener("load",()=>{navigator.serviceWorker.register("./sw.js").catch(()=>{})});
+}
 
 </script></body></html>

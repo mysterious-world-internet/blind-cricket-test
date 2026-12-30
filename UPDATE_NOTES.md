@@ -1,3 +1,63 @@
+# Blind Cricket test site update (30 Dec 2026, v12)
+
+Files: `index.html` (guest build, no sign-in, no network calls), `sw.js` (cache VERSION v11 -> v12), `manifest.json` (naya) aur 4 PNG icons (root me).
+Commit message: "Simple APK-ready UI".
+
+## v12 me kya badla
+
+### 1. Simple mode (APK-ready UI)
+- `SIMPLE_UI = true`: game ab sirf khelne wali cheezein dikhata hai. Poora purana code, rules aur tests
+  waise hi file me hain, bas UI me unka link nahi hai.
+- **Home screen:** sirf 3 bade buttons - **PLAY** (seedha quick match vs computer: 5 overs, 5 wickets,
+  T20), **TOURNAMENT** (wahi 4-step wizard), **TOP PERFORMERS** - aur neeche chhota **Settings** button.
+  Agar adhura tournament ya saved match ho to ek chhota secondary "Resume Tournament — ..." ya
+  "Resume Saved Match" button dikhta hai (v11 wala resume feature barkarar).
+- **Hide kiye gaye:** More, My Squad, Team Vs Computer, Leagues, Daily Challenge, Career, Virtual Life,
+  Shop, My Collection, XI Records, Team Create, Squad Data Pack, Coach Profile, Coach/Owner Dashboard,
+  IBPL Auction, Notifications, Data & Sources, Feedback, Profile, Match Setup (format/overs/toss pills),
+  Leaderboard/Friends (pehle se hi bina link). Topbar se shop/notification/tournament/menu icons hata diye;
+  menu overlay simple mode me band hai. In pages par seedha jaane par home par wapas aa jata hai.
+- **Match screen simple:** bada score (64px), ek line over/target, ek line commentary, bade shot buttons
+  (0-6, waise hi data-shot wale) ya bade delivery buttons (6), ek line ka hint, neeche chhota Quit Match.
+  Background music controls, keyboard help panel, sim panel, log list, quota card, extra cards hata diye.
+- **Toss screen simple:** sirf Bat first / Bowl first bade buttons.
+- **Result simple:** You Won!/You Lost + runs/wickets + reward money/XP + Continue + Download scorecard.
+- **Tournament hub simple:** team/format line, next match, bade Play / Resume match / Change XI /
+  Simulate buttons, Points table aur Match list collapsed details me, Home.
+- **Ball-by-ball (BBL) match simple:** wahi bada score + ek line commentary + bade shot/delivery buttons;
+  toss, striker/non-striker, bowler, batter, innings break screens chhote text ke saath; quota card aur
+  log list hata diye. Toss/striker/bowler/batter ke saare IDs aur rules waise hi hain.
+- **Settings simple:** sirf 2 toggle - **Sound on (commentary and effects)** aur **Voice announcement
+  (TTS) on** - plus Save aur Home. Volume, language, BGM, privacy/reset advanced options hide.
+- Text kam, heading 26px, buttons bade (88px home buttons, 74px shots), aria live regions
+  (live-gentle / live-urgent) aur announcements barkarar.
+
+### 2. PWA basics
+- Naya `manifest.json`: name "Blind Cricket", standalone, portrait, start_url "./", theme #09241f,
+  background #1a0840, icons 192/512 + maskable 512.
+- Naye icons (repo root me): `icon-180.png`, `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`
+  (purple background, gold ball, "BC").
+- `index.html` me manifest link, favicon, apple-touch-icon, aur service worker registration
+  (`./sw.js`, sirf load par, error silent). `sw.js` ka SHELL pehle se inhi paths ko maangta tha, ab
+  wo file maujood hain - PWA install + offline dono ke liye. `sw.js` VERSION v11 -> v12.
+
+### 3. Tests (tmp/v12)
+- `node --check app_v12.js` pass.
+- `test_simple_v12.mjs`: fresh home pe 4 buttons (3 big + Settings); koi hidden route link nahi;
+  hidden pages redirect to home; settings me sirf 2 inputs; quick play -> toss -> match me 7 shot
+  buttons + big score + 1 commentary block; result simple; wizard step 1-4; simple hub; simple BBL
+  play; Top Performers render; manifest/icons/SW registration maujood; koi external network URL nahi.
+- v11 regression (`test_v11`, `test_cup_v11`, `test_rewards_v11`, `loadtest_v11`) app_v12.js par
+  sab pass. Note: v11 ke jo safety guards app_v11.js me the par committed index.html me nahi the
+  (cupSquadFilter/cupXiFilter typeof guard, cupXiPick fallback, perfRecordTeamMatch isTest guard),
+  wo v12 me daal diye.
+
+### Limitations
+- Solo PLAY me named player figures nahi (Top Performers me nahi judta) - pehle jaisa.
+- Hidden screens ka code hai par UI se reach nahi; future me simple/advanced toggle ek line se ho sakta hai.
+- Player ka naam badalne ka screen (Profile) hide hai, isliye guest "Guest Player" hi rahega.
+- Icons simple generated PNG hain, koi design file nahi.
+
 # Blind Cricket test site update (30 Dec 2026, v11)
 
 Files: `index.html` (guest build, no sign-in, no network calls) aur `sw.js` (cache VERSION v10 -> v11).

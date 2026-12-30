@@ -13,7 +13,7 @@
    Bump VERSION when index.html changes: the new cache is filled on install and
    the older blind-cricket- caches are removed on activate. */
 
-const VERSION = "v11";
+const VERSION = "v12";
 const CACHE_PREFIX = "blind-cricket-";
 const CACHE = CACHE_PREFIX + VERSION;
 
@@ -21,10 +21,10 @@ const SHELL = [
   "./",
   "./index.html",
   "./manifest.json",
-  "./icons/icon-180.png",
-  "./icons/icon-192.png",
-  "./icons/icon-512.png",
-  "./icons/icon-maskable-512.png",
+  "./icon-180.png",
+  "./icon-192.png",
+  "./icon-512.png",
+  "./icon-maskable-512.png",
   "./sounds/extra/hit.mp3",
   "./sounds/extra/b_g_m.mp3"
 ];
@@ -61,7 +61,7 @@ self.addEventListener("activate", event => {
 });
 
 function isSound(url) {
-  return url.pathname.includes("/sounds/") || url.pathname.includes("/icons/");
+  return url.pathname.includes("/sounds/") || /\.(png|ico)$/i.test(url.pathname);
 }
 
 self.addEventListener("fetch", event => {
