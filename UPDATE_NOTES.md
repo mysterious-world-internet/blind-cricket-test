@@ -1,3 +1,95 @@
+# Blind Cricket test site update (30 Dec 2026, v11)
+
+Files: `index.html` (guest build, no sign-in, no network calls) aur `sw.js` (cache VERSION v10 -> v11).
+Commit message: "Resume unfinished tournament".
+
+## v11 me kya badla
+
+### 1. Resume Tournament (adhura tournament wapas)
+- Tournament ka poora state local save me rehta hai: league, aapki team, squad XI, fixtures, results aur
+  scorecards, stage, points table, champion, prize aur rewards. Page reload ya tab band hone ke baad bhi
+  wapas milta hai.
+- Home screen pe naya button: **"Resume Tournament — <league name>, Match N of M"**. Agar us tournament ka
+  koi ball-by-ball match beech me chhoot gaya ho to label me "(match in progress)" aata hai.
+- "More" screen me **RESUME TOURNAMENT** big button; Menu > Resume Match / Tournament me bhi.
+- Resume karne pe wahi tournament hub khulta hai: points table, fixtures, next match. Adhura ball-by-ball
+  match ho to seedha usi ball/over par khulta hai (score, striker, bowler, quotas sab wahi).
+- Hub pe **"Resume match ball by ball (Match N)"** button aata hai. "Play this match ball by ball" bhi ab
+  chalu match ko reset nahi karta, wahi se resume karta hai. Doosra match start karte waqt confirm poochhta hai.
+- Naya tournament start karte waqt agar purana adhura ho to confirm poochhta hai ("Starting a new
+  tournament will replace it..."). Cancel karne par purana tournament safe rehta hai.
+- Champion banne ya tournament close hone par resume save clear ho jata hai (adhura bbl save bhi hat jata
+  hai); final table, champion aur prize readable rehte hain.
+- "Start a new tournament" (finished tournament ke baad) bhi ab bbl save clear karta hai.
+
+### 2. Tournament wizard simple
+- Sab kuch **Tournament** option ke andar hi hai; har screen pe chhota heading + "Step X of 4".
+- **Step 1 - Choose tournament:** International / Indian League aur saal ke groups (bade buttons, chhota text
+  "N teams · M overs"). Tournament button pe ek tap -> seedha team choice. Quick 3-match tournaments ek
+  collapsed "Quick 3-match tournaments" section me.
+- **Step 2 - Choose your team:** team dropdown + Next (team chune bina disabled) + bada Back button.
+- **Step 3 - Choose your squad:** checkboxes **khali** aate hain (koi pehle se tick nahi); player khud 11 tick
+  kar sakta hai, ya **Auto pick 11** button dabaye. Category filter **All / B1 / B2 / B3** (count ke saath).
+- **Step 4 - Start the tournament:** ek line ka rules summary (team · overs · teams · format · matches) +
+  **Start** button + collapsed "Bowling rules". Bada Back button.
+- Har step pe bade Back/Home buttons; purane lambe explanation paragraphs hata diye.
+
+### 3. Next match se pehle XI badalna + tournament stats
+- Tournament hub pe **"Change XI for next match"** button (jab koi ball-by-ball match live na ho).
+- Har player ke saamne is tournament ke stats: **kitne runs, kitne wickets** (simulated aur ball-by-ball
+  scorecards se).
+- Category filter **All / B1 / B2 / B3**; filter sirf dikhne wale players badalta hai, aapki chuni hui XI safe
+  rehti hai. Save sirf legal XI (11 players: min 4 B1, min 3 B2, max 4 B3) par hota hai.
+- Agla match (ball by ball) nayi XI ke saath khela jata hai.
+
+### 4. Top Performers (naya home option)
+- Home screen pe naya big button **TOP PERFORMERS** (ab home pe 5 big options: PLAY, TOURNAMENT, MY SQUAD,
+  TOP PERFORMERS, MORE).
+- Format filter: **T20 / One Day / Tournament**; Category filter: **All / B1 / B2 / B3**.
+- **Top run-scorers** (top 10): naam, team, category, runs (aur balls).
+- **Top wicket-takers** (top 10): naam, team, category, wickets (aur runs conceded).
+- Data kahan se: Team Vs Computer/team matches (40-over = One Day, baaki T20) aur tournament ke
+  simulated + ball-by-ball matches ke player scorecards se. Performer ledger local save me rehta hai.
+- Purane saved cup ke scorecards ek baar automatically backfill ho jate hain.
+
+## Test karne ki list (v11)
+1. Tournament start karo -> kuch matches simulate karo -> page reload karo: Home pe "Resume Tournament —
+   <league>, Match N of M" dikhna chahiye; dabao to wahi points table/fixtures/next match wapas aaye.
+2. Next match "Play ball by ball" se shuru karke 2-3 ball khelo -> tab band/reload karo: Home ka button
+   "(match in progress)" dikhaye; dabao to wahi score/ball/step par match khule.
+3. Ball-by-ball match ke beech hub pe "Resume match ball by ball (Match N)" dikhna chahiye; "Play this match
+   ball by ball" bhi reset na kare.
+4. Tournament hub pe "Change XI for next match" dabao: har player ke saamne tournament ke runs/wickets dikhein;
+   B1/B2/B3 filter se list badle; XI badal kar Save karo -> agle match me nayi XI khule.
+5. Adhura tournament chhod kar naya start karne ki koshish karo: confirm poochhna chahiye; Cancel pe purana
+   tournament waisa hi rahe.
+6. Tournament jeet/complete hone ke baad: Home se "Resume Tournament" gayab ho jaye; final champion/table
+   phir bhi dikhe.
+7. Naya wizard: Step 1 pe bade tournament buttons; Step 2 team dropdown; Step 3 checkboxes khali + Auto pick
+   11 + category filter; Step 4 ek line rules + Start; har jagah bada Back button.
+8. Home pe TOP PERFORMERS kholo: T20 / One Day / Tournament tabs aur All/B1/B2/B3 filter; top run-scorers
+   aur top wicket-takers naam ke saath dikhein. Team match ya tournament khelne ke baad list bharti hai.
+
+## Limitations (v11)
+- Solo "PLAY" match (vs computer) me sirf team totals hote hain, named players ke figures nahi. Isliye solo
+  match Top Performers me nahi judta; team matches aur tournaments se judta hai.
+- Bahut purane saved team results jinme player scorecard nahi tha, unke figures banaye nahi ja sakte; naye
+  matches se stats judte hain. Current cup ke scorecards backfill ho jate hain.
+- Top Performers har list me top 10 dikhata hai; khaali format/category pe "No entries yet" message aata hai.
+- Format buckets: 40-over match = One Day, baaki limited-overs = T20; Test match Top Performers me nahi judta.
+- Ball-by-ball match chalte waqt XI change block rehta hai (pehle match khatam karo ya resume karke finish).
+- XI chooser me team ke poore squad se 11 chune ja sakte hain (wizard Step 3 jaisa).
+
+## Tests (v11)
+- `node --check` app + sw.js pass.
+- `tmp/v11/test_v11.mjs`: fresh home (5 big buttons + Top Performers), simple wizard (empty checkboxes,
+  Auto pick 11, category filters, one-line rules), start -> save -> reload -> resume hub, bbl resume exact
+  state, resume label, confirm overwrite guard, champion clear, XI chooser stats + filter + save, Top
+  Performers formats/categories/team-match ledger/persistence: ALL PASS (multiple runs).
+- Regression: test_home_v11 (5 big buttons, routes), test_cup_v11 (tree, team dropdown, squad, rules,
+  tournament flow, bbl steps, downloads, scorecards), test_rewards_v11 (rewards/streaks/trophies),
+  loadtest_v11 (full script load + flow): ALL PASS.
+
 # Blind Cricket test site update (29 Dec 2026, v10)
 
 Files: `index.html` (guest build, no sign-in, no network calls) aur `sw.js` (cache VERSION v9 -> v10).

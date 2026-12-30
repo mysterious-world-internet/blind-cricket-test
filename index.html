@@ -442,7 +442,7 @@ const base={
  inventory:{},history:[],achievements:[],
  teamId:"",teamName:"",teamProgressById:{},followedTeams:[],coach:null,matchCheckpoint:null,squad:[],leagueSeason:null,leagueDraft:null,tournamentDraft:null,packTeams:[],packTournaments:[],individualRecords:{},offlineTournament:null,auction:{budget:5000000,players:[]},
  settings:{...DEFAULT_SETTINGS},savedPlayers:[],sharePublicProfile:false,shareLeaderboard:false,shareWealth:false,lifeAssets:[],lifeLedger:[],lastLifeMonth:"",loginReward:{day:"",streak:0},dailyChallengeDay:"",dailyChallengesWon:0,friendScores:{},
- winStreak:0,bestWinStreak:0,trophies:[],rewardLedger:[],rewardSummary:{matches:0,wins:0,money:0,xp:0,streakBonus:0,tournamentMoney:0}
+ winStreak:0,bestWinStreak:0,trophies:[],rewardLedger:[],rewardSummary:{matches:0,wins:0,money:0,xp:0,streakBonus:0,tournamentMoney:0},cup:null,cupDraft:null,bbl:null,performers:{T20:{},ODI:{},Tournament:{}},performerKeys:[]
 };
 
 function freshProfile(){return JSON.parse(JSON.stringify(base))}
@@ -460,6 +460,7 @@ let profileWriteQueue=Promise.resolve(),lastEconomySync={uid:null,balance:0,inve
 let economyBusy=false,logoutBusy=false,logoutTimer=null,logoutNotice="",syncStatus="",profileReady=false,recoveryBusy=false,cloudBaseline=null;
 
 let matchSetupState={overs:5,format:"T20",innings:2,wicketsLimit:5,mode:"cpu",toss:null};
+let perfFormat="T20",perfCat="ALL",cupXiPick=null,cupXiFilter="ALL",cupSquadFilter="ALL";
 let booting=true,signInWaitExpired=false;
 // If persistence, redirect recovery, auth state, or profile load hangs, show a way out.
 const signInWaitTimer=setTimeout(()=>{if(booting){signInWaitExpired=true;loadingScreen();announce("Sign-in is taking too long. Open this link in Chrome or retry.",true)}},20000);
@@ -2086,6 +2087,7 @@ function finishMatch(reason){
  let potm=isTeamMode(matchSetupState.mode)?!!awardTeamPotm():(win&&(pRuns>=50||pWkts>=3));
  if(!isTeamMode(matchSetupState.mode)&&potm)player.playerOfMatch++;
  if(isTeamMode(matchSetupState.mode))commitTeamRecords();
+ if(isTeamMode(matchSetupState.mode))perfRecordTeamMatch();
  const matchSalary=perMatchSalary();player.balance+=reward+matchSalary;
  const dailyBonus=match.dailyEligible&&match.dailyDay===gameDay()&&player.dailyChallengeDay!==match.dailyDay&&(match.dailyBatRuns??pRuns)>=dailyTarget(match.dailyDay)?150:0;
  if(dailyBonus){player.dailyChallengeDay=match.dailyDay;player.dailyChallengesWon=(player.dailyChallengesWon||0)+1;player.balance+=dailyBonus}
@@ -2378,7 +2380,7 @@ function menuOverlay(){
   ["home","Home"],["matchSetup","Play Match"],["career","Career"],["profile","Profile"],["shop","Shop"],["life","Virtual Life"],["individualRecords","XI Records"],
   ["mycollection","My Collection"],["mySquad","My Squad"],["teamCreate","Team Create"],["teamVsTeam","Team Vs Team"],
   ["coach","Coach Profile"],["dashboard","Coach / Owner Dashboard"],["tournaments","Tournaments"],["leagues","Leagues / Points Table"],["squadPack","Squad Data Pack"],["ibplAuction","IBPL Auction / Owner Mode"],
-  ["settings","Settings"],["resume","Resume Match / Tournament"]
+  ["settings","Settings"],["topPerformers","Top Performers"],["resume","Resume Match / Tournament"]
  ];
  return '<div class="modal-back" id="menuBack"><div class="modal" style="text-align:left;max-width:360px" role="dialog" aria-modal="true" tabindex="-1" aria-label="Menu"><button type="button" id="closeMenu" aria-label="Close menu">Close</button><h2 style="text-align:center">Menu</h2><div class="grid menu-grid" style="grid-template-columns:1fr">'
  +items.filter(([id])=>{
@@ -2451,9 +2453,11 @@ function homeHandCricket(){
  +'<button class="bigbtn" data-p="matchSetup" data-mode="cpu"><b>PLAY</b><span>Play a match versus the computer</span></button>'
  +'<button class="bigbtn" data-p="tournaments"><b>TOURNAMENT</b><span>World Cup, Nagesh Trophy and league match list</span></button>'
  +'<button class="bigbtn" data-p="mySquad"><b>MY SQUAD</b><span>Your squad, playing XI and team matches</span></button>'
+ +'<button class="bigbtn" data-p="topPerformers"><b>TOP PERFORMERS</b><span>Top run-scorers and wicket-takers: T20, One Day and tournament</span></button>'
  +'<button class="bigbtn" data-p="more"><b>MORE</b><span>Team Vs Computer, leagues, daily challenge, career, shop and settings</span></button>'
  +'</div>'
  +(resumableMatch()?'<p><button type="button" class="secondary" id="resumeHome">Resume Saved Match</button></p>':'')
+ +(cupResumeInfo()?'<p><button type="button" class="secondary" id="resumeTournamentHome" aria-label="'+e(cupResumeInfo().text)+'">'+e(cupResumeInfo().text)+'</button></p>':'')
  +'<div class="badge">Team XI: minimum 4 B1 and 3 B2, maximum 4 B3. B1 bat runs count double.</div>'
  +'</div>';
 }
@@ -2467,6 +2471,9 @@ function moreScreen(){
   (resumableMatch()
    ?'<button class="bigbtn" id="resumeHome"><b>RESUME SAVED MATCH</b><span>Continue your saved match from where you stopped</span></button>'
    :'<button class="bigbtn" id="resumeHome" disabled><b>RESUME SAVED MATCH</b><span>No saved match to resume.</span></button>'),
+  (cupResumeInfo()
+   ?'<button class="bigbtn" id="resumeTournamentHome"><b>RESUME TOURNAMENT</b><span>'+e(cupResumeInfo().c.label)+' · Match '+cupResumeInfo().no+' of '+cupResumeInfo().total+(cupResumeInfo().live?' · match in progress':'')+'</span></button>'
+   :'<button class="bigbtn" id="resumeTournamentHome" disabled><b>RESUME TOURNAMENT</b><span>No unfinished tournament. Start one from TOURNAMENT on the home screen.</span></button>'),
   big('mycollection','MY COLLECTION','Trophies, items and gifts'),
   big('individualRecords','XI RECORDS','Your team match records'),
   big('teamCreate','TEAM CREATE','Create or edit your own team'),
@@ -3160,6 +3167,45 @@ function cupDraftSet(patch){
 }
 function cupGet(){const c=player&&player.cup;return c&&c.id&&c.status?c:null}
 function cupSet(c){player.cup=c;saveLocal();pushCloud()}
+/* v11: resume support. The whole tournament lives in player.cup (saved with
+   saveLocal on every result), and an unfinished ball-by-ball match lives in
+   player.bbl, so a reload or a closed tab comes back to the same point. */
+function cupActive(){const c=cupGet();return c&&c.status==="active"&&!c.abandoned?c:null}
+function cupEndedCleanup(){if(player&&player.bbl)player.bbl=null}
+function bblLive(){
+ const s=bblGet();
+ if(!s||s.step==="done")return null;
+ const c=cupGet();
+ if(!c||c.status!=="active"||c.abandoned)return null;
+ const f=cupFixtureByNo(c,s.fixtureNo);
+ if(!f||f.result)return null;
+ return s;
+}
+function bblDropStale(){const s=bblGet();if(s&&!bblLive()){player.bbl=null;return true}return false}
+function cupResumeInfo(){
+ const c=cupActive();
+ if(!c)return null;
+ const next=cupNextMine(c);
+ const total=Math.max(c.fixtures.length,cupFixtureCount(c)||0);
+ const played=c.fixtures.filter(f=>f.result).length;
+ const no=next?next.f.no:Math.min(total,played+1);
+ const live=bblLive();
+ let text="Resume Tournament — "+c.label+", Match "+no+" of "+total;
+ if(live)text+=" (match in progress)";
+ return {c,next,total,played,no,live,text};
+}
+function resumeTournament(){
+ const info=cupResumeInfo();
+ if(!info){msg="No unfinished tournament to resume.";page="home";render();return}
+ if(info.live){
+  page="bbl";msg="";render();
+  announce("Tournament resumed. "+info.c.label+". Match "+info.live.fixtureNo+" of "+info.total+" is in progress. "+bblScoreLine(info.live),true);
+  return;
+ }
+ page="tournaments";msg="";render();
+ const nx=cupNextMine(info.c);
+ announce("Tournament resumed. "+info.c.label+". Match "+info.no+" of "+info.total+"."+(nx?(" Your next match: "+nx.f.a+" versus "+nx.f.b+"."):" Simulate the remaining matches to move on."),true);
+}
 function tourTeamsOf(c){
  const names=[];
  ((c&&c.t)||[]).forEach(t=>{const n=String((t&&t[0])||"").trim();if(n&&!names.includes(n))names.push(n)});
@@ -3421,7 +3467,7 @@ function cupAdvance(c){
     const wins={};c.fixtures.forEach(f=>{if(f.result.winner)wins[f.result.winner]=(wins[f.result.winner]||0)+1});
     const t=c.teams||[];
     const wa=wins[t[0]]||0,wb=wins[t[1]]||0;
-    c.status="done";c.stage="done";
+    c.status="done";c.stage="done";cupEndedCleanup();
     c.champion=wa===wb?null:(wa>wb?t[0]:t[1]);
     c.runnerUp=wa===wb?null:(wa>wb?t[1]:t[0]);
     if(wa===wb)c.seriesDraw=true;
@@ -3430,7 +3476,7 @@ function cupAdvance(c){
     return;
    }
    const quals=cupQualifiers(c);
-   if(quals.length<2){c.status="done";c.stage="done";c.champion=quals[0]||null;return;}
+   if(quals.length<2){c.status="done";c.stage="done";cupEndedCleanup();c.champion=quals[0]||null;return;}
    c.stage="ko";
    if(c.fmt.q<=2||quals.length<=2){
     c.koStage="final";
@@ -3465,7 +3511,7 @@ function cupAdvance(c){
     const fin=cur[0];
     c.champion=fin.result.winner||null;
     c.runnerUp=fin.result.winner?(fin.result.winner===fin.a?fin.b:fin.a):null;
-    c.status="done";c.stage="done";
+    c.status="done";c.stage="done";cupEndedCleanup();
     if(c.champion===c.myTeam&&c.champion)cupChampionReward(c);
     else cupRunnerUpReward(c);
     return;
@@ -3781,6 +3827,7 @@ function cupSimFixture(c,f){
   const rw=cupMatchReward(c,f,true);
   if(rw){f.result.userReward=rw;cupAddRewardText(c,matchRewardText(rw))}
  }
+ perfRecordCupFixture(c,f);
 }
 function cupFinishFixture(c,f,scoreOf,scorecard){
  if(f.result)return null;
@@ -3805,7 +3852,7 @@ function cupSimOne(no){
  const c=cupGet();if(!c||c.status!=="active")return;
  const f=cupFixtureByNo(c,no);
  if(!f||f.result){announce("That match is already finished.",true);return}
- cupSimFixture(c,f);cupAdvance(c);saveLocal();pushCloud();
+ cupSimFixture(c,f);cupAdvance(c);bblDropStale();saveLocal();pushCloud();
  const next=cupNextMine(c);
  const rewardNote=cupTakeRewardText(c);
  announce("Simulated: "+f.a+" "+f.result.aR+" for "+f.result.aW+", "+f.b+" "+f.result.bR+" for "+f.result.bW+". "+f.result.winner+" won."+(next?(" Your next match: "+next.f.a+" versus "+next.f.b+"."):(c.status==="done"?("Tournament finished. Champion: "+(c.champion||"shared")+"."):""))+(rewardNote?" "+rewardNote:""),true);
@@ -3830,7 +3877,7 @@ function cupSimUpToMine(){
   if(!f)break;
   cupSimFixture(c,f);simmed++;cupAdvance(c);
  }
- cupAdvance(c);saveLocal();pushCloud();
+ cupAdvance(c);bblDropStale();saveLocal();pushCloud();
  const after=cupNextMine(c);
  let text;
  if(after)text=simmed?("Simulated "+simmed+" match"+(simmed===1?"":"es")+" before your match. Your match is ready: "+after.f.a+" versus "+after.f.b+". Press Play ball by ball."):("Your match is already next: "+after.f.a+" versus "+after.f.b+". Nothing before it is left to simulate.");
@@ -3849,7 +3896,7 @@ function cupSimRest(){
   cupSimFixture(c,f);simmed++;cupAdvance(c);
   if(c.status==="done")break;
  }
- cupAdvance(c);saveLocal();pushCloud();
+ cupAdvance(c);bblDropStale();saveLocal();pushCloud();
  const restRewardNote=cupTakeRewardText(c);
  announce("Simulated "+(simmed||0)+" matches. "+(c.status==="done"?("Tournament finished. Champion: "+(c.champion||"shared")+"."):"Tournament still running.")+(restRewardNote?" "+restRewardNote:""),true);render();
 }
@@ -3881,6 +3928,12 @@ function cupPickLeague(idx){
  const btn=Array.from(document.querySelectorAll('[data-cup-league]')).find(b=>b.dataset.cupLeague===String(idx));
  if(btn)btn.focus();
  announce("League chosen: "+leagueLabel(c)+". "+tourTeamsOf(c).length+" teams. Press Next to choose your team.",true);
+}
+function cupPickLeagueGo(idx){
+ const c=cupLeagueByIndex(idx);
+ if(!c){announce("That tournament could not be opened. Choose another one.",true);return}
+ cupDraftSet({leagueIdx:String(idx),team:"",xi:[]});
+ cupGoStep(2);
 }
 function cupPickTeam(name){
  const d=cupDraftGet(),c=cupLeagueByIndex(d.leagueIdx);
@@ -3959,6 +4012,11 @@ function cupStartTournament(){
  if(info.sel.length!==11||!info.ok){cupGoStep(3);announce("Choose a legal squad of 11 players first.",true);return}
  const xi=info.sel.map(p=>({name:p.name,cat:p.cat,role:p.role||"",cap:!!p.cap,wk:!!p.wk}));
  const cup=cupBuild(c,d.team,xi,Number(d.leagueIdx));
+ const old=cupActive();
+ if(old&&!confirm("You have an unfinished tournament: "+old.label+". Starting a new tournament will replace it and its results will be lost. Continue?")){
+  announce("New tournament cancelled. Your unfinished tournament is safe.",true);page="tournaments";render();return;
+ }
+ player.bbl=null;
  cupSet(cup);
  player.cupDraft=null;
  saveLocal();
@@ -4000,6 +4058,7 @@ function cupQuitTournament(){
  if(!c)return;
  if(!confirm("Close this tournament? Its results stay readable until you start a new one."))return;
  c.status="done";c.stage="done";c.abandoned=true;c.champion=c.champion||null;
+ cupEndedCleanup();
  cupSet(c);announce("Tournament closed. You can start a new one.",true);render();
 }
 
@@ -4007,28 +4066,24 @@ function cupQuitTournament(){
 function cupStepLeague(){
  const tree=cupLeagueTree();
  const d=cupDraftGet();
- const activeIdx=d.leagueIdx===null||d.leagueIdx===""?null:String(d.leagueIdx);
  const card=l=>{
   const fmt=cupFormatFor(l.c);
-  const active=activeIdx===String(l.idx);
-  return '<div class="card"><b>'+e(l.label)+'</b>'
-   +'<p class="muted">'+l.teams.length+' teams \u00b7 '+e(fmt.label)+(l.c.h?' \u00b7 '+e(l.c.h):'')+'</p>'
-   +'<button type="button" class="'+(active?"":"secondary")+'" data-cup-league="'+l.idx+'" aria-pressed="'+(active?"true":"false")+'" aria-label="Choose league '+e(l.label)+', '+l.teams.length+' teams">'+(active?"Selected: ":"Choose ")+e(l.c.n)+'</button></div>';
+  return '<button type="button" class="bigbtn" data-cup-league="'+l.idx+'" aria-label="'+e(l.label)+', '+l.teams.length+' teams, '+fmt.overs+' overs">'
+   +'<b>'+e(l.label)+'</b><span>'+l.teams.length+' teams · '+fmt.overs+' overs</span></button>';
  };
  const listHtml=list=>list.length?list.map(card).join(''):'<p class="muted">None in the data yet.</p>';
  const details=(key,title,count,inner)=>{
   const open=d.open&&d.open[key]?" open":"";
-  return '<details data-cup-tree="'+e(key)+'"'+open+'><summary style="padding:12px 6px;font-size:18px;cursor:pointer"><b>'+e(title)+' ('+count+' tournament'+(count===1?'':'s')+')</b></summary><div>'+inner+'</div></details>';
+  return '<details data-cup-tree="'+e(key)+'"'+open+'><summary style="padding:12px 6px;font-size:18px;cursor:pointer"><b>'+e(title)+' ('+count+')</b></summary><div>'+inner+'</div></details>';
  };
  const indianTotal=tree.years.reduce((n,y)=>n+tree.byYear[y].length,0);
  const yearBlocks=tree.years.map(y=>details("year"+y,"Year "+y,tree.byYear[y].length,listHtml(tree.byYear[y]))).join('');
- const none=LEAGUE_DATA.filter(x=>(x.t||[]).length<2);
- return '<p>Step 1: choose the league you want to play. Open International, or Indian League and then its year, tap the league, then press Next.</p>'
- +details("intl","International",tree.intl.length,listHtml(tree.intl))
+ const quick=TOURNAMENTS.filter(t=>tournamentUnlocked(t,player)&&t.pool);
+ const quickHtml=quick.length?'<details><summary style="padding:12px 6px;font-size:18px;cursor:pointer"><b>Quick 3-match tournaments ('+quick.length+')</b></summary>'+quick.map(t=>'<div class="card"><b>'+e(t.name)+'</b><p class="muted">Prize '+money(t.prize)+'</p><button type="button" class="secondary" data-enter="'+e(t.id)+'">Enter '+e(t.name)+'</button></div>').join('')+'</details>':'';
+ return details("intl","International",tree.intl.length,listHtml(tree.intl))
  +details("indian","Indian League",indianTotal,yearBlocks)
- +(none.length?'<details><summary>Competitions in the sheet with fewer than two teams</summary><p class="muted">'+none.map(x=>e(x.n)+' '+e(x.e)).join('; ')+'</p></details>':'')
- +'<div class="row"><button type="button" id="cupNext" '+(d.leagueIdx===null||d.leagueIdx===""?"disabled":"")+'>Next</button></div>'
- +tourOfflineBlock();
+ +quickHtml
+ +'<p><button type="button" class="secondary" style="width:100%;min-height:52px" data-p="home">Home</button></p>';
 }
 function cupStepTeam(entry,team){
  const teams=entry.teams;
@@ -4041,39 +4096,41 @@ function cupStepTeam(entry,team){
   if(ti&&ti[1])bits.push("Captain "+ti[1]);
   if(ti&&ti[2])bits.push("Wicketkeeper "+ti[2]);
   const sq=cupTeamSquad(entry.c,chosen);
-  if(sq)bits.push(sq.players.length+" players in squad");
-  info=bits.join(". ");
+  if(sq)bits.push(sq.players.length+" players");
+  info=bits.join(" · ");
  }
  const opts=teams.map(t=>'<option value="'+e(t)+'"'+(t===chosen?' selected':'')+'>'+e(t)+'</option>').join("");
- return '<p>Step 2: '+e(entry.label)+' has '+teams.length+' teams. Choose your team from the dropdown, then press Next.</p>'
- +'<div class="card"><label for="cupTeamSelect"><b>Choose your team</b></label>'
+ return '<p class="muted">'+e(entry.label)+'</p>'
+ +'<div class="card"><label for="cupTeamSelect"><b>Your team</b></label>'
  +'<select id="cupTeamSelect" data-cup-team-select style="width:100%;padding:12px;font-size:16px;margin-top:8px">'
- +'<option value=""'+(hasChosen?"":" selected")+'>-- Select a team --</option>'+opts+'</select>'
- +'<p class="muted" id="cupTeamInfo">'+e(info||"Captain, wicketkeeper and squad size will show here after you choose.")+'</p></div>'
- +'<div class="row"><button type="button" id="cupNext" '+(hasChosen?"":"disabled")+'>Next</button><button type="button" class="secondary" data-cup-back="1">Back to leagues</button></div>';
+ +'<option value=""'+(hasChosen?"":" selected")+'>Choose team</option>'+opts+'</select>'
+ +'<p class="muted" id="cupTeamInfo">'+e(info||"Pick from the list.")+'</p></div>'
+ +'<p><button type="button" id="cupNext" style="width:100%;min-height:56px;font-size:17px" '+(hasChosen?"":"disabled")+'>Next</button></p>'
+ +'<p><button type="button" class="secondary" style="width:100%;min-height:52px" data-cup-back="1">Back</button></p>';
 }
 function cupStepSquad(entry,team){
  const sq=cupTeamSquad(entry.c,team);
- if(!sq)return '<p>'+e(team)+' has no squad in the data.</p><button type="button" class="secondary" data-cup-back="2">Back to teams</button>';
+ if(!sq)return '<p>'+e(team)+' has no squad in the data.</p><button type="button" class="secondary" style="width:100%;min-height:52px" data-cup-back="2">Back</button>';
  const ps=blindSquadPlayers(sq);
  const d=cupDraftGet();
  const chosen=new Set(d.xi);
  const info=cupXiInfo(sq,d.xi);
- const assumedNote=ps.filter(p=>p.assumed).length;
- const rows=ps.map((p,i)=>{
-  const id="cupxi"+i;
-  const label=p.name+(p.cap?" (C)":"")+(p.wk?" (WK)":"")+" — "+p.cat+", "+blindRoleLabel(p.role)+(p.assumed?" (category assumed)":"");
-  return '<label for="'+id+'" style="display:block;padding:6px 0"><input type="checkbox" id="'+id+'" data-cup-xi="'+e(p.name)+'" '+(chosen.has(p.name)?"checked":"")+'> '+e(label)+'</label>';
+ const filter=["ALL","B1","B2","B3"].includes(cupSquadFilter)?cupSquadFilter:"ALL";
+ const shown=ps.filter(p=>filter==="ALL"||p.cat===filter);
+ const rows=shown.map(p=>{
+  const id="cupxi"+ps.indexOf(p);
+  const label=p.name+(p.cap?" (C)":"")+(p.wk?" (WK)":"")+" — "+p.cat+", "+blindRoleLabel(p.role)+(p.assumed?" (assumed)":"");
+  return '<label for="'+id+'" style="display:block;padding:8px 0;font-size:16px"><input type="checkbox" id="'+id+'" data-cup-xi="'+e(p.name)+'" '+(chosen.has(p.name)?"checked":"")+'> '+e(label)+'</label>';
  }).join("");
- const status="Selected "+info.sel.length+" of 11. B1 "+info.b1+" (need at least 4), B2 "+info.b2+" (need at least 3), B3 "+info.b3+" (maximum 4)."
- +(info.canLegal?"":" This squad's sheet has fewer than 4 B1 players, so the best available eleven can still be used.");
- return '<p>Step 3: choose your squad for <strong>'+e(team)+'</strong> in '+e(leagueLabel(entry.c))+'. Tick up to 11 players. The eleven needs at least 4 B1, at least 3 B2 and at most 4 B3.</p>'
- +(assumedNote?'<p class="muted">'+assumedNote+' player'+(assumedNote===1?'':'s')+' in this squad get a random category because the sheet has none. They are marked "category assumed".</p>':'')
- +'<form id="cupSquadForm"><fieldset><legend>Choose your squad, up to 11 players</legend>'+rows+'</fieldset>'
- +'<div class="row"><button type="submit" id="cupNext" '+(info.sel.length===11&&info.ok?"":"disabled")+'>Next: tournament rules</button>'
- +'<button type="button" class="secondary" id="cupAutoXI">Auto pick 11</button>'
- +'<button type="button" class="secondary" data-cup-back="2">Back to teams</button></div></form>'
- +'<p role="status" id="cupSquadStatus">'+e(status)+'</p>';
+ const filterBtns=[["ALL","All"],["B1","B1"],["B2","B2"],["B3","B3"]].map(([k,t])=>'<button type="button" class="'+(filter===k?"":"secondary")+'" data-cup-squadfilter="'+k+'" aria-pressed="'+(filter===k?"true":"false")+'">'+t+' ('+(k==="ALL"?ps.length:ps.filter(p=>p.cat===k).length)+')</button>').join("");
+ const status="Selected "+info.sel.length+" of 11. B1 "+info.b1+" (min 4), B2 "+info.b2+" (min 3), B3 "+info.b3+" (max 4)."+(info.canLegal?"":" Squad has fewer than 4 B1.");
+ return '<p class="muted">'+e(team)+' · tick 11 players, or press Auto pick 11.</p>'
+ +'<p class="muted">Category filter</p><div class="row" role="group" aria-label="Category filter">'+filterBtns+'</div>'
+ +'<form id="cupSquadForm"><fieldset><legend>Squad ('+shown.length+')</legend>'+rows+'</fieldset>'
+ +'<div class="row"><button type="submit" id="cupNext" style="min-height:56px;font-size:17px" '+(info.sel.length===11&&info.ok?"":"disabled")+'>Next</button>'
+ +'<button type="button" class="secondary" id="cupAutoXI" style="min-height:56px">Auto pick 11</button></div></form>'
+ +'<p role="status" id="cupSquadStatus">'+e(status)+'</p>'
+ +'<p><button type="button" class="secondary" style="width:100%;min-height:52px" data-cup-back="2">Back</button></p>';
 }
 function cupStepRules(entry,team){
  const c=LEAGUE_DATA[entry.idx];
@@ -4082,11 +4139,6 @@ function cupStepRules(entry,team){
  const d=cupDraftGet();
  const info=cupXiInfo(sq,d.xi);
  const teams=tourTeamsOf(c);
- let groupsHtml="";
- if(fmt.type==="groups"){
-  const gs=cupSplitGroups(teams,fmt.groups,c.n+"|"+c.e+"|"+team);
-  groupsHtml='<p>Groups: '+gs.map(g=>'<strong>'+e(g.name)+'</strong> ('+e(g.teams.join(", "))+')').join('; ')+'</p>';
- }
  let total=cupFixtureCount({fmt,teams,groups:fmt.type==="groups"?cupSplitGroups(teams,fmt.groups,c.n+"|"+c.e+"|"+team):null});
  let mineCount=0;
  if(fmt.type==="series")mineCount=fmt.matches;
@@ -4095,19 +4147,18 @@ function cupStepRules(entry,team){
   const g=gs.find(x=>x.teams.includes(team));
   mineCount=(g?g.teams.length-1:0)+(fmt.q<=2?1:fmt.q<=4?3:3);
  }else mineCount=teams.length-1;
- const xi=info.sel;
- return '<p>Step 4: the tournament rules are set up from the real event. Check them, then start.</p>'
- +'<div class="card"><h2>Tournament rules</h2>'
- +'<p><strong>'+e(leagueLabel(c))+'</strong>'+(c.h?' · '+e(c.h):'')+'</p>'
- +'<p>Teams: '+teams.length+'. '+e(fmt.label)+'</p>'
- +groupsHtml
- +'<p>Overs per innings: '+fmt.overs+'. '+(fmt.odi?'40-over One Day format.':'T20 format.')+' Total matches in the tournament: '+total+'. Your matches: about '+mineCount+'.</p>'
- +'<p>Bowling rules: a bowler bowls at most '+Math.ceil(fmt.overs/5)+' overs (20% of the innings). At least '+Math.ceil(fmt.overs*0.4)+' of the '+fmt.overs+' overs must be bowled by B1 bowlers. B1 bat runs count double.</p>'
- +'<p class="muted">Every other match can be simulated, or played ball by ball.</p></div>'
- +'<div class="card"><h2>Your squad</h2><p>'+e(team)+' — 11 players: B1 '+info.b1+', B2 '+info.b2+', B3 '+info.b3+'.</p>'
- +'<p>'+xi.map(p=>e(p.name)+(p.cap?" (C)":"")+(p.wk?" (WK)":"")+" ("+e(p.cat)+")").join(", ")+'</p>'
- +(info.legal?'':'<p role="status">Warning: this eleven does not fully meet the 4 B1, 3 B2, maximum 4 B3 rule because the sheet has fewer than 4 B1 in this squad.</p>')+'</div>'
- +'<div class="row"><button type="button" id="cupStart">Start the tournament</button><button type="button" class="secondary" data-cup-back="3">Back to squad</button></div>';
+ let shape="League + final";
+ if(fmt.type==="series")shape=fmt.matches+"-match series";
+ else if(fmt.type==="groups")shape=fmt.groups+" groups + semi-finals + final";
+ else if(fmt.type==="rr_sf")shape="League + semi-finals + final";
+ else if(fmt.q>4)shape="4 groups + quarter-finals, semi-finals, final";
+ const line=e(team)+" · "+fmt.overs+" overs · "+teams.length+" teams · "+shape+" · "+total+" matches";
+ return '<div class="card"><p><strong>'+line+'</strong></p>'
+ +'<p class="muted">Squad: 11 players — B1 '+info.b1+', B2 '+info.b2+', B3 '+info.b3+'. Your matches: about '+mineCount+'.</p>'
+ +'<details><summary style="padding:8px 0;cursor:pointer">Bowling rules</summary><p class="muted">A bowler bowls at most '+Math.ceil(fmt.overs/5)+' overs. At least '+Math.ceil(fmt.overs*0.4)+' of '+fmt.overs+' overs must be bowled by B1 bowlers. B1 bat runs count double.</p></details></div>'
+ +'<p><button type="button" id="cupStart" style="width:100%;min-height:58px;font-size:18px">Start</button></p>'
+ +(info.legal?'':'<p role="status">Warning: this eleven does not fully meet the 4 B1, 3 B2, maximum 4 B3 rule because the sheet has fewer than 4 B1 in this squad.</p>')
+ +'<p><button type="button" class="secondary" style="width:100%;min-height:52px" data-cup-back="3">Back</button></p>';
 }
 function cupTableHtml(c){
  const blocks=[];
@@ -4146,6 +4197,7 @@ function cupHubScreen(){
  const c=cupGet();
  if(!c)return cupStepLeague();
  const next=cupNextMine(c);
+ const liveB=bblLive();
  const squadLine=c.xi.map(p=>p.name+(p.cat?" ("+p.cat+")":"")).join(", ");
  let status;
  if(c.status==="done"){
@@ -4153,6 +4205,9 @@ function cupHubScreen(){
    :(c.seriesDraw?'<p role="status">Series drawn '+(c.comp.n)+'.</p>':'<p role="status">Tournament finished. Champion: <strong>'+e(c.champion||"none")+'</strong>.'
     +(c.champion===c.myTeam?' 🏆 You won it! Prize '+money(c.prize||0)+(c.prizeXp?' and +'+c.prizeXp+' XP':'')+'. Trophy added to your cabinet.':'')
     +(c.runnerUp===c.myTeam&&c.champion!==c.myTeam&&c.runnerUpPrize?' You were runner-up: '+money(c.runnerUpPrize)+(c.runnerUpXp?' and +'+c.runnerUpXp+' XP':'')+'.':'')+'</p>');
+ }else if(liveB){
+  status='<p role="status">Match '+liveB.fixtureNo+' is in progress: '+e(bblScoreLine(liveB))+'</p>'
+   +(next?'<p class="muted">Next match: '+e(next.f.a)+' versus '+e(next.f.b)+' (match '+next.f.no+').</p>':'');
  }else if(next){
   status='<p role="status">'+(c.stage==="ko"?(e(next.f.stage)+': '):"")+'Your next match: <strong>'+e(next.f.a)+' versus '+e(next.f.b)+'</strong> (match '+next.f.no+').</p>';
  }else{
@@ -4163,7 +4218,9 @@ function cupHubScreen(){
  +'<p class="muted">Squad: '+e(squadLine)+'</p>'
  +status
  +'<div class="row">'
- +(c.status==="active"&&next?'<button type="button" id="cupPlayBBL">Play this match ball by ball</button>':'')
+ +(c.status==="active"&&liveB?'<button type="button" id="cupResumeBBL">Resume match ball by ball (Match '+liveB.fixtureNo+')</button>':'')
+ +(c.status==="active"&&!liveB&&next?'<button type="button" id="cupPlayBBL">Play this match ball by ball</button>':'')
+ +(c.status==="active"&&!liveB&&next?'<button type="button" class="secondary" id="cupChangeXI">Change XI for next match</button>':'')
  +(c.status==="active"&&next?'<button type="button" class="secondary" id="cupSimUpTo">Simulate up to my match</button>':'')
  +(c.status==="active"&&!next?'<button type="button" id="cupSimRest">Simulate the remaining matches</button>':'')
  +(c.status==="active"&&next?'<button type="button" class="secondary" id="cupSimRest">Simulate all remaining matches</button>':'')
@@ -4173,7 +4230,7 @@ function cupHubScreen(){
  +cupTableHtml(c)
  +'<h2>Match list</h2><p class="muted">Every match in order. Your match can be played ball by ball or simulated.</p>'
  +cupFixturesHtml(c)
- +'<p><button type="button" class="secondary" data-p="home">Home</button></p></div>';
+ +'<p><button type="button" class="secondary" style="width:100%;min-height:52px" data-p="home">Home</button></p></div>';
 }
 function tournamentsScreen(){
  const cup=cupGet();
@@ -4186,8 +4243,8 @@ function tournamentsScreen(){
  else if(step===3&&entry)body=cupStepSquad({idx:Number(d.leagueIdx),c:entry,label:leagueLabel(entry),teams:tourTeamsOf(entry)},d.team);
  else if(step===4&&entry)body=cupStepRules({idx:Number(d.leagueIdx),c:entry,label:leagueLabel(entry),teams:tourTeamsOf(entry)},d.team);
  else {step=1;body=cupStepLeague()}
- return topBar()+'<div class="screen"><h1 id="tourStepHeading" tabindex="-1">'+e("Tournament, step "+step+" of 4: "+CUP_STEP_TITLES[step])+'</h1>'+body
- +'<p><button type="button" class="secondary" data-p="home">Home</button></p></div>';
+ const titles={1:"Choose tournament",2:"Choose your team",3:"Choose your squad",4:"Start the tournament"};
+ return topBar()+'<div class="screen"><h1 id="tourStepHeading" tabindex="-1">'+titles[step]+'</h1><p class="muted">Step '+step+' of 4</p>'+body+'</div>';
 }
 function tourOfflineBlock(){
  const avail=TOURNAMENTS.filter(t=>tournamentUnlocked(t,player)&&t.pool);
@@ -4318,6 +4375,16 @@ function bblStartFixture(f){
  if(!c)return;
  if(!f||f.result){announce("That match is already finished.",true);return}
  if(resumableMatch()){announce("Finish or quit the saved normal match first.",true);return}
+ const live=bblLive();
+ if(live){
+  if(live.fixtureNo===f.no){
+   page="bbl";msg="";render();
+   announce("Match "+live.fixtureNo+" resumed where you left it. "+bblScoreLine(live),true);
+   return;
+  }
+  if(!confirm("A ball-by-ball match (match "+live.fixtureNo+") is in progress. Discard it and start match "+f.no+" from the toss?"))return;
+  player.bbl=null;saveLocal();
+ }
  const oppTeam=f.a===c.myTeam?f.b:f.a;
  const sq=cupTeamSquadById(c,oppTeam);
  let oppXI=sq?blindSquadXI(sq).map(p=>({name:p.name,cat:p.cat,role:p.role||"",cap:!!p.cap,wk:!!p.wk})):[];
@@ -4588,6 +4655,7 @@ function bblEndInnings(s){
     if(team===c.myTeam)return {r:myRuns,w:myWkts,b:myBalls||c.overs*6};
     return {r:oppRuns,w:oppWkts,b:oppBalls||c.overs*6};
    },sc);
+   perfRecordCupFixture(c,f);
   }
   if(rw){s.matchReward=rw;const t=matchRewardText(rw);if(t)s.text+=" "+t;}
   const extra=cupTakeRewardText(c);if(extra)s.text+=" "+extra;
@@ -4720,6 +4788,209 @@ function bblScreen(){
   +'<button type="button" class="secondary" id="bblQuit" style="margin-top:14px">Quit match without a result</button></div>';
 }
 
+/* ==================================================================
+   43b. v11: TOURNAMENT XI CHANGER, PLAYER STATS, TOP PERFORMERS
+   ================================================================== */
+function cupPlayerStats(c){
+ const map={};
+ const row=name=>{if(!name)return null;if(!map[name])map[name]={name:name,runs:0,balls:0,wickets:0,runsConceded:0};return map[name]};
+ ((c&&c.fixtures)||[]).forEach(f=>{
+  const sc=f.result&&f.result.scorecard;
+  if(!sc||!Array.isArray(sc.innings))return;
+  sc.innings.forEach(inn=>{
+   (inn.batters||[]).forEach(b=>{if(!b||!b.name)return;const r=row(b.name);r.runs+=Number(b.runs)||0;r.balls+=Number(b.balls)||0});
+   (inn.bowlers||[]).forEach(bw=>{if(!bw||!bw.name)return;const r=row(bw.name);r.wickets+=Number(bw.wickets)||0;r.runsConceded+=Number(bw.runs)||0});
+  });
+ });
+ return map;
+}
+function cupStatsLine(st){return st?(st.runs+" run"+(st.runs===1?"":"s")+", "+st.wickets+" wicket"+(st.wickets===1?"":"s")):"0 runs, 0 wickets"}
+function cupXiOpen(){
+ const c=cupActive();
+ if(!c){page="tournaments";render();return}
+ if(bblLive()){announce("Finish the match in progress before changing the XI.",true);return}
+ cupXiPick=(c.xi||[]).map(p=>p.name);
+ cupXiFilter="ALL";
+ page="cupXI";msg="";
+ render();
+ announce("Choose XI for next match. "+cupXiPick.length+" of 11 selected.",true);
+}
+function cupXiToggle(name,checked){
+ if(!Array.isArray(cupXiPick))return;
+ if(checked){
+  if(!cupXiPick.includes(name)){
+   if(cupXiPick.length>=11){announce("Only 11 players. Untick one first.",true);render();return}
+   cupXiPick.push(name);
+  }
+ }else cupXiPick=cupXiPick.filter(n=>n!==name);
+ render();
+ const c=cupActive();
+ const sq=c?cupTeamSquadById(c,c.myTeam):null;
+ const info=cupXiInfo(sq,cupXiPick);
+ announce("Selected "+info.sel.length+" of 11. B1 "+info.b1+", B2 "+info.b2+", B3 "+info.b3+".",true);
+}
+function cupXiSave(){
+ const c=cupActive();
+ if(!c||!Array.isArray(cupXiPick))return;
+ const sq=cupTeamSquadById(c,c.myTeam);
+ const info=cupXiInfo(sq,cupXiPick);
+ if(info.sel.length!==11){announce("Choose exactly 11 players. You have "+info.sel.length+".",true);return}
+ if(!info.ok){announce("This eleven breaks the rule: at least 4 B1, 3 B2, at most 4 B3.",true);return}
+ c.xi=info.sel.map(p=>({name:p.name,cat:p.cat,role:p.role||"",cap:!!p.cap,wk:!!p.wk}));
+ cupSet(c);
+ cupXiPick=null;cupXiFilter="ALL";
+ page="tournaments";msg="";
+ render();
+ announce("Playing XI saved for the next match. "+c.xi.map(p=>p.name).join(", ")+".",true);
+}
+function cupXiCancel(){cupXiPick=null;cupXiFilter="ALL";page="tournaments";msg="";render()}
+function cupXiScreen(){
+ const c=cupActive();
+ if(!c)return tournamentsScreen();
+ const sq=cupTeamSquadById(c,c.myTeam);
+ const ps=sq?blindSquadPlayers(sq):[];
+ const pick=new Set(Array.isArray(cupXiPick)?cupXiPick:(c.xi||[]).map(p=>p.name));
+ const stats=cupPlayerStats(c);
+ const filter=["ALL","B1","B2","B3"].includes(cupXiFilter)?cupXiFilter:"ALL";
+ const shown=ps.filter(p=>filter==="ALL"||p.cat===filter);
+ const info=cupXiInfo(sq,Array.from(pick));
+ const nx=cupNextMine(c);
+ const rows=shown.map(p=>{
+  const id="xipick"+ps.indexOf(p);
+  const label=p.name+(p.cap?" (C)":"")+(p.wk?" (WK)":"")+" — "+p.cat+", "+blindRoleLabel(p.role)+" — "+cupStatsLine(stats[p.name]);
+  return '<label for="'+id+'" style="display:block;padding:8px 0;font-size:16px"><input type="checkbox" id="'+id+'" data-cup-xipick="'+e(p.name)+'" '+(pick.has(p.name)?"checked":"")+'> '+e(label)+'</label>';
+ });
+ const filterBtns=[["ALL","All"],["B1","B1"],["B2","B2"],["B3","B3"]].map(([k,t])=>'<button type="button" class="'+(filter===k?"":"secondary")+'" data-cup-xifilter="'+k+'" aria-pressed="'+(filter===k?"true":"false")+'">'+t+' ('+(k==="ALL"?ps.length:ps.filter(p=>p.cat===k).length)+')</button>').join("");
+ return topBar()+'<div class="screen"><h1 id="cupXiHeading" tabindex="-1">Choose XI for next match</h1>'
+ +'<p class="muted">'+e(c.label)+' · '+e(c.myTeam)+(nx?' · Match '+nx.f.no:'')+'</p>'
+ +'<p class="muted">Category filter</p><div class="row" role="group" aria-label="Category filter">'+filterBtns+'</div>'
+ +'<form id="cupXiForm"><fieldset><legend>Players ('+shown.length+') — tournament runs and wickets beside each name</legend>'+rows.join('')+'</fieldset>'
+ +'<div class="row"><button type="submit" id="cupXiSave" style="min-height:56px;font-size:17px" '+(info.sel.length===11&&info.ok?"":"disabled")+'>Save XI</button></div></form>'
+ +'<p role="status" id="cupXiStatus">Selected '+info.sel.length+' of 11. B1 '+info.b1+', B2 '+info.b2+', B3 '+info.b3+'.</p>'
+ +'<p><button type="button" class="secondary" style="width:100%;min-height:52px" id="cupXiCancel">Back</button></p></div>';
+}
+
+/* ---- Top Performers: persistent player ledger from matches and tournaments ---- */
+function perfInit(){
+ if(!player||typeof player!=="object")return;
+ if(!player.performers||typeof player.performers!=="object")player.performers={};
+ ["T20","ODI","Tournament"].forEach(k=>{
+  if(!player.performers[k]||typeof player.performers[k]!=="object"||Array.isArray(player.performers[k]))player.performers[k]={};
+ });
+ if(!Array.isArray(player.performerKeys))player.performerKeys=[];
+}
+function perfKeySeen(key){perfInit();return !!key&&player.performerKeys.includes(key)}
+function perfMarkSeen(key){perfInit();if(!key||player.performerKeys.includes(key))return false;player.performerKeys.push(key);if(player.performerKeys.length>800)player.performerKeys=player.performerKeys.slice(-800);return true}
+function perfTrim(bucket){
+ const keys=Object.keys(bucket);
+ if(keys.length<=250)return;
+ keys.sort((a,b)=>(bucket[a].runs+bucket[a].wickets*20)-(bucket[b].runs+bucket[b].wickets*20));
+ keys.slice(0,keys.length-250).forEach(k=>delete bucket[k]);
+}
+function perfAddRow(bucketKey,name,team,cat,dr,db,dw,dc){
+ perfInit();
+ const b=player.performers[bucketKey];
+ if(!b||!name)return;
+ const key=String(name);
+ const row=b[key]||(b[key]={name:String(name),team:String(team||""),cat:String(cat||""),runs:0,balls:0,wickets:0,runsConceded:0});
+ if(team&&!row.team)row.team=String(team);
+ if(cat&&(!row.cat||row.cat==="not assigned"))row.cat=String(cat);
+ row.runs+=Math.max(0,Number(dr)||0);
+ row.balls+=Math.max(0,Number(db)||0);
+ row.wickets+=Math.max(0,Number(dw)||0);
+ row.runsConceded+=Math.max(0,Number(dc)||0);
+ perfTrim(b);
+}
+function perfRecordScorecard(sc,bucketKeys){
+ if(!sc||!Array.isArray(sc.innings))return;
+ sc.innings.forEach(inn=>{
+  const team=inn&&inn.team||"";
+  (inn.batters||[]).forEach(b=>{
+   if(!b||!b.name||b.dnb)return;
+   const runs=Number(b.runs)||0,balls=Number(b.balls)||0;
+   if(!runs&&!balls)return;
+   bucketKeys.forEach(k=>perfAddRow(k,b.name,team,b.cat,runs,balls,0,0));
+  });
+  (inn.bowlers||[]).forEach(bw=>{
+   if(!bw||!bw.name)return;
+   const balls=Number(bw.balls)||0,wk=Number(bw.wickets)||0,rc=Number(bw.runs)||0;
+   if(!balls&&!wk&&!rc)return;
+   bucketKeys.forEach(k=>perfAddRow(k,bw.name,team,bw.cat,0,0,wk,rc));
+  });
+ });
+}
+function perfCupKey(c,f){return "cup:"+((c&&c.id)||"")+":"+((f&&f.no)||"")}
+function perfRecordCupFixture(c,f){
+ if(!c||!f||!f.result)return;
+ const sc=f.result.scorecard;
+ if(!sc||!Array.isArray(sc.innings))return;
+ const key=perfCupKey(c,f);
+ if(perfKeySeen(key))return;
+ perfMarkSeen(key);
+ const fmtKey=c.odi?"ODI":"T20";
+ perfRecordScorecard(sc,fmtKey==="ODI"?["ODI","Tournament"]:["T20","Tournament"]);
+}
+function perfBackfillCup(){
+ const c=cupGet();
+ if(!c)return;
+ let changed=false;
+ (c.fixtures||[]).forEach(f=>{
+  if(!f.result||!f.result.scorecard)return;
+  const key=perfCupKey(c,f);
+  if(perfKeySeen(key))return;
+  perfMarkSeen(key);
+  perfRecordScorecard(f.result.scorecard,c.odi?["ODI","Tournament"]:["T20","Tournament"]);
+  changed=true;
+ });
+ if(changed)saveLocal();
+}
+function perfRecordTeamRows(keys,batters,bowlers,team){
+ if(!Array.isArray(batters))return;
+ batters.forEach((b,i)=>{
+  if(!b||!b.name)return;
+  const w=(bowlers&&bowlers[i])||{};
+  const runs=Number(b.runs)||0,faced=Number(b.balls)||0;
+  const bwBalls=Number(w.balls)||0,bwWk=Number(w.wickets)||0,bwRuns=Number(w.runs)||0;
+  if(!runs&&!faced&&!bwBalls&&!bwWk&&!bwRuns)return;
+  const cat=b.cat&&b.cat!=="not assigned"?b.cat:"";
+  keys.forEach(k=>{
+   if(runs||faced)perfAddRow(k,b.name,team,cat,runs,faced,0,0);
+   if(bwBalls||bwWk||bwRuns)perfAddRow(k,b.name,team,cat,0,0,bwWk,bwRuns);
+  });
+ });
+}
+function perfRecordTeamMatch(){
+ if(!match||!match.teamScore||!isTeamMode(matchSetupState.mode))return;
+ const key="tm:"+String(match.id||"");
+ if(perfKeySeen(key))return;
+ perfMarkSeen(key);
+ const overs=Number(matchSetupState.overs)||20;
+ const fmtKey=overs>=40?"ODI":"T20";
+ const keys=[fmtKey];
+ if(isTournamentMode(matchSetupState.mode))keys.push("Tournament");
+ const ts=match.teamScore;
+ perfRecordTeamRows(keys,ts.batters,ts.bowlers,player.teamName||"Your Team");
+ if(ts.opponent)perfRecordTeamRows(keys,ts.opponent.batters,ts.opponent.bowlers,ts.opponent.name||(match.opponentTeam?opponentLabel(match.opponentTeam):"Opponent"));
+}
+function topPerformersScreen(){
+ perfBackfillCup();
+ perfInit();
+ const bucket=player.performers[perfFormat]||{};
+ const catWant=perfCat==="ALL"?null:perfCat;
+ const rows=Object.values(bucket).filter(r=>!catWant||String(r.cat||"").toUpperCase()===catWant);
+ const batters=rows.slice().sort((a,b)=>b.runs-a.runs||a.balls-b.balls||String(a.name).localeCompare(String(b.name))).filter(r=>r.runs>0).slice(0,10);
+ const bowlers=rows.slice().sort((a,b)=>b.wickets-a.wickets||a.runsConceded-b.runsConceded||String(a.name).localeCompare(String(b.name))).filter(r=>r.wickets>0).slice(0,10);
+ const fmtBtns=[["T20","T20"],["ODI","One Day"],["Tournament","Tournament"]].map(([k,t])=>'<button type="button" class="'+(perfFormat===k?"":"secondary")+'" data-perf-format="'+k+'" aria-pressed="'+(perfFormat===k?"true":"false")+'">'+t+'</button>').join("");
+ const catBtns=[["ALL","All"],["B1","B1"],["B2","B2"],["B3","B3"]].map(([k,t])=>'<button type="button" class="'+(perfCat===k?"":"secondary")+'" data-perf-cat="'+k+'" aria-pressed="'+(perfCat===k?"true":"false")+'">'+t+'</button>').join("");
+ const list=(title,arr,line)=>'<h2>'+title+'</h2>'+(arr.length?'<ol class="league-table">'+arr.map(r=>'<li>'+e(line(r))+'</li>').join('')+'</ol>':'<p class="muted">No entries yet.</p>');
+ return topBar()+'<div class="screen"><h1 id="perfHeading" tabindex="-1">Top Performers</h1>'
+ +'<p class="muted">Format</p><div class="row" role="group" aria-label="Format filter">'+fmtBtns+'</div>'
+ +'<p class="muted">Category</p><div class="row" role="group" aria-label="Category filter">'+catBtns+'</div>'
+ +list("Top run-scorers",batters,r=>r.name+(r.team?" ("+r.team+")":"")+(r.cat?" "+r.cat:"")+": "+r.runs+" run"+(r.runs===1?"":"s")+(r.balls?" in "+r.balls+" balls":""))
+ +list("Top wicket-takers",bowlers,r=>r.name+(r.team?" ("+r.team+")":"")+(r.cat?" "+r.cat:"")+": "+r.wickets+" wicket"+(r.wickets===1?"":"s")+(r.runsConceded?" for "+r.runsConceded+" runs":""))
+ +(rows.length?'':'<p role="status">No stats yet for this format and category. Play a team match or a tournament to fill this list.</p>')
+ +'<p><button type="button" class="secondary" style="width:100%;min-height:52px" data-p="home">Back to home</button></p></div>';
+}
 function ibplAuctionScreen(){
  if(player.level<6)return topBar()+'<div class="screen"><h1>IBPL Auction</h1><p class="muted">Unlocks at National level (Level 6).</p></div>';
  let pool=[];
@@ -4733,8 +5004,10 @@ function ibplAuctionScreen(){
  +'</div>';
 }
 function resumeScreen(){
+ const rti=cupResumeInfo();
  return topBar()+'<div class="screen"><h1>Resume</h1>'
  +(resumableMatch()?'<button id="resumeFromMenu">Resume Saved Match</button>':'<p class="muted">No saved match to resume.</p>')
+ +(rti?'<p><button type="button" id="resumeTournamentMenu">'+e(rti.text)+'</button></p>':'<p class="muted">No unfinished tournament to resume.</p>')
  +'</div>';
 }
 
@@ -4909,6 +5182,8 @@ function renderContent(){
  else if(page==="dashboard")body=dashboardScreen();
  else if(page==="tournaments")body=tournamentsScreen();
  else if(page==="bbl")body=bblScreen();
+ else if(page==="cupXI")body=cupXiScreen();
+ else if(page==="topPerformers")body=topPerformersScreen();
  else if(page==="leagues")body=leagueScreen();
  else if(page==="squadPack")body=squadPackScreen();
  else if(page==="ibplAuction")body=ibplAuctionScreen();
@@ -4998,6 +5273,8 @@ function bind(){
  });
  let rh=document.getElementById("resumeHome"),rm=document.getElementById("resumeFromMenu"),rt=document.getElementById("resumeTourMatch"),nt=document.getElementById("nextTourRound");
  if(rh)rh.onclick=resumeMatch;if(rm)rm.onclick=resumeMatch;if(rt)rt.onclick=resumeMatch;
+ let rth=document.getElementById("resumeTournamentHome"),rtm=document.getElementById("resumeTournamentMenu");
+ if(rth)rth.onclick=resumeTournament;if(rtm)rtm.onclick=resumeTournament;
  if(nt)nt.onclick=()=>{matchSetupState={...matchSetupState,mode:player.offlineTournament?.roster?"teamTournament":"tournament",toss:null};page=player.offlineTournament?.roster?"selectXI":"matchSetup";render()};
  let startDaily=document.getElementById("startDaily");if(startDaily)startDaily.onclick=()=>{if(resumableMatch()){announce("Finish or quit your saved match first.",true);return}matchSetupState={...matchSetupState,mode:"daily",format:"3-over daily challenge",innings:2,overs:3,wicketsLimit:10,toss:null};page="matchSetup";render()};
  let lb=document.getElementById("refreshLeaderboard");if(lb)lb.onclick=()=>loadLeaderboard(true);
@@ -5230,7 +5507,8 @@ function bind(){
  document.querySelectorAll("[data-league-back]").forEach(b=>b.onclick=()=>{leagueView=b.dataset.leagueBack;render()});
  document.querySelectorAll("[data-sim-strategy]").forEach(b=>b.onclick=()=>simSetStrategy(b.dataset.simStrategy));
  // tournament: league, team, squad of 11, rules; match list and ball by ball
- document.querySelectorAll("[data-cup-league]").forEach(b=>b.onclick=()=>cupPickLeague(Number(b.dataset.cupLeague)));
+ document.querySelectorAll("[data-cup-league]").forEach(b=>b.onclick=()=>cupPickLeagueGo(Number(b.dataset.cupLeague)));
+ document.querySelectorAll("[data-cup-squadfilter]").forEach(b=>b.onclick=()=>{cupSquadFilter=b.dataset.cupSquadfilter;render();});
  let cupNextBtn=document.getElementById("cupNext");if(cupNextBtn)cupNextBtn.onclick=cupNextStep;
  document.querySelectorAll("[data-cup-team]").forEach(b=>{b.onclick=()=>cupPickTeam(b.dataset.cupTeam)});
  let cupTeamSel=document.getElementById("cupTeamSelect");
@@ -5242,12 +5520,20 @@ function bind(){
  let cupSquadForm=document.getElementById("cupSquadForm");if(cupSquadForm)cupSquadForm.onsubmit=ev=>{ev.preventDefault();cupNextStep()};
  let cupStartBtn=document.getElementById("cupStart");if(cupStartBtn)cupStartBtn.onclick=cupStartTournament;
  let cupPlayBtn=document.getElementById("cupPlayBBL");if(cupPlayBtn)cupPlayBtn.onclick=()=>{const c=cupGet(),n=cupNextMine(c);if(c&&n)bblStartFixture(n.f)};
+ let cupResumeBBLBtn=document.getElementById("cupResumeBBL");if(cupResumeBBLBtn)cupResumeBBLBtn.onclick=()=>{const s=bblLive();if(s){page="bbl";msg="";render();announce("Match "+s.fixtureNo+" resumed. "+bblScoreLine(s),true)}};
+ let cupChangeXIBtn=document.getElementById("cupChangeXI");if(cupChangeXIBtn)cupChangeXIBtn.onclick=cupXiOpen;
+ document.querySelectorAll("[data-cup-xipick]").forEach(b=>b.onchange=()=>cupXiToggle(b.dataset.cupXipick,b.checked));
+ document.querySelectorAll("[data-cup-xifilter]").forEach(b=>b.onclick=()=>{cupXiFilter=b.dataset.cupXifilter;render();});
+ let cupXiForm=document.getElementById("cupXiForm");if(cupXiForm)cupXiForm.onsubmit=ev=>{ev.preventDefault();cupXiSave()};
+ let cupXiCancelBtn=document.getElementById("cupXiCancel");if(cupXiCancelBtn)cupXiCancelBtn.onclick=cupXiCancel;
+ document.querySelectorAll("[data-perf-format]").forEach(b=>b.onclick=()=>{perfFormat=b.dataset.perfFormat;render();announce("Top performers: "+(b.textContent||"").trim()+".",true)});
+ document.querySelectorAll("[data-perf-cat]").forEach(b=>b.onclick=()=>{perfCat=b.dataset.perfCat;render();announce("Category "+(b.dataset.perfCat==="ALL"?"all":b.dataset.perfCat)+".",true)});
  document.querySelectorAll("[data-cup-sim]").forEach(b=>b.onclick=()=>cupSimOne(Number(b.dataset.cupSim)));
  document.querySelectorAll("[data-cup-bbl]").forEach(b=>b.onclick=()=>{const c=cupGet();if(c)bblStartFixture(cupFixtureByNo(c,Number(b.dataset.cupBbl)))});
  let cupUp=document.getElementById("cupSimUpTo");if(cupUp)cupUp.onclick=cupSimUpToMine;
  let cupRest=document.getElementById("cupSimRest");if(cupRest)cupRest.onclick=cupSimRest;
  let cupQuitBtn=document.getElementById("cupQuit");if(cupQuitBtn)cupQuitBtn.onclick=cupQuitTournament;
- let cupNewBtn=document.getElementById("cupNewTournament");if(cupNewBtn)cupNewBtn.onclick=()=>{player.cup=null;player.cupDraft=null;saveLocal();page="tournaments";msg="";render()};
+ let cupNewBtn=document.getElementById("cupNewTournament");if(cupNewBtn)cupNewBtn.onclick=()=>{const old=cupActive();if(old&&!confirm("Your tournament "+old.label+" is still unfinished. Starting a new one will replace it. Continue?"))return;player.cup=null;player.cupDraft=null;player.bbl=null;saveLocal();page="tournaments";msg="";render()};
  // ball by ball match
  document.querySelectorAll("[data-bbl-call]").forEach(b=>b.onclick=()=>bblTossCall(b.dataset.bblCall));
  let bblBat=document.getElementById("bblBatFirst");if(bblBat)bblBat.onclick=()=>bblTossChoice("bat");
