@@ -447,7 +447,7 @@ function tournamentUnlocked(t,p){return p.matches>=t.reqMatches&&p.wins>=t.reqWi
 /* ==================================================================
    2. PLAYER DATA STRUCTURE
    ================================================================== */
-const DEFAULT_SETTINGS={tts:true,commentary:true,sfx:true,bgm:true,newSound:true,bgmVolume:.25,commentaryVolume:.8,sfxVolume:.8,commentator:"extra_default",runnerCue:false,gearBonuses:false};
+const DEFAULT_SETTINGS={tts:true,commentary:true,sfx:true,bgm:true,newSound:true,bgmVolume:.35,commentaryVolume:.8,sfxVolume:.8,commentator:"extra_default",runnerCue:false,gearBonuses:false};
 const base={
  uid:"",email:"",name:"Player",photoURL:"",balance:2000,level:1,xp:0,
  matches:0,wins:0,losses:0,runs:0,wickets:0,fours:0,sixes:0,fifties:0,centuries:0,
@@ -884,8 +884,8 @@ function pallyLineForDelivery(deliveryKey){return PALLY_DELIVERY_LINES[deliveryK
 function pallyLinePan(line){return (PALLY_LINES[line]||PALLY_LINES.straight).pan}
 function pallyLineLabel(line){return (PALLY_LINES[line]||PALLY_LINES.straight).label}
 function pallyLineSuffix(line){return " Line: "+pallyLineLabel(line)+"."}
-const pallyAudioState={contexts:0,panMode:"none",fallback:false,calls:{bounce:0,bat:0,wickets:0,crowd:0,line:0},lastLine:"straight",lastPan:0,musicStarted:0,musicStopped:0,musicPlaying:false};
-const pallyAudio={ctx:null,unavailable:false,noise:null,noiseCtx:null};
+const pallyAudioState={contexts:0,panMode:"none",fallback:false,calls:{bounce:0,bat:0,wickets:0,crowd:0,line:0},lastLine:"straight",lastPan:0,lastLength:"bounce",musicStarted:0,musicStopped:0,musicPlaying:false,musicTune:"v15",crowdAmbience:0,crowdSwings:0,crowdBoost:0};
+const pallyAudio={ctx:null,unavailable:false,noise:null,noiseCtx:null,crowdNoise:null,crowdNoiseCtx:null};
 function pallyAudioDebug(){return JSON.parse(JSON.stringify(pallyAudioState))}
 function pallyAudioCtx(){
  if(pallyAudio.ctx)return pallyAudio.ctx;
@@ -996,14 +996,31 @@ function pallyNoise(ctx,when,dur,peak,pan,filterType,freq,q){
   return src;
  }catch(x){return null}
 }
-function pallySfxBounce(line){
+/* v15: the bounce is louder and its pitch, sharpness and timing follow the
+   length, so a skid, a loop and a high bounce sound clearly different. */
+const PALLY_BOUNCE_LENGTHS={
+ bounce:{f0:175,f1:80,dur:0.20,peak:0.62,noise:360,noisePeak:0.22,when:0,second:0},
+ skid:{f0:235,f1:105,dur:0.13,peak:0.58,noise:900,noisePeak:0.24,when:0.015,second:0},
+ loop:{f0:128,f1:62,dur:0.26,peak:0.55,noise:230,noisePeak:0.16,when:0.05,second:0},
+ high:{f0:205,f1:92,dur:0.17,peak:0.58,noise:520,noisePeak:0.20,when:0,second:0.095},
+ fulltoss:{f0:150,f1:70,dur:0.12,peak:0.42,noise:300,noisePeak:0.12,when:0,second:0},
+ wide:{f0:140,f1:66,dur:0.14,peak:0.40,noise:260,noisePeak:0.12,when:0.02,second:0}
+};
+function pallyBounceLength(lengthKey){const k=String(lengthKey||"bounce");return PALLY_BOUNCE_LENGTHS[k]?k:"bounce"}
+function pallySfxBounce(line,lengthKey){
  if(!pallyNewSoundOn())return false;
  const ctx=pallyAudioCtx();if(!ctx)return false;
  try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
- const pan=pallyLinePan(line),t=(ctx.currentTime||0)+0.005,lvl=pallySfxLevel()*0.75;
- pallyAudioState.calls.bounce++;pallyAudioState.lastLine=line;pallyAudioState.lastPan=pan;
- pallyTone(ctx,"sine",115,t,0.16,0.26*lvl,pan,58);
- pallyNoise(ctx,t,0.09,0.10*lvl,pan,"lowpass",240,0.7);
+ const pan=pallyLinePan(line),lk=pallyBounceLength(lengthKey),p=PALLY_BOUNCE_LENGTHS[lk];
+ const t=(ctx.currentTime||0)+0.005+p.when,lvl=pallySfxLevel()*p.peak;
+ pallyAudioState.calls.bounce++;pallyAudioState.lastLine=line;pallyAudioState.lastPan=pan;pallyAudioState.lastLength=lk;
+ pallyTone(ctx,"sine",p.f0,t,p.dur,lvl,pan,p.f1);
+ pallyTone(ctx,"triangle",p.f0*0.5,t,p.dur*0.8,lvl*0.45,pan,p.f1*0.6);
+ pallyNoise(ctx,t,p.dur*0.5,p.noisePeak*pallySfxLevel(),pan,"lowpass",p.noise,0.7);
+ if(p.second){
+  pallyTone(ctx,"sine",p.f0*1.15,t+p.second,p.dur*0.7,lvl*0.7,pan,p.f1*1.2);
+  pallyNoise(ctx,t+p.second,p.dur*0.35,p.noisePeak*pallySfxLevel()*0.7,pan,"bandpass",p.noise*1.4,0.8);
+ }
  return true;
 }
 function pallySfxBat(line,power){
@@ -1037,6 +1054,7 @@ function pallySfxCrowd(strength){
  pallyAudioState.calls.crowd++;
  pallyNoise(ctx,t,1.5,0.15*lvl,0,"bandpass",850,0.55);
  pallyNoise(ctx,t+0.12,1.3,0.08*lvl,0,"bandpass",1500,0.7);
+ try{pallyCrowdSwell(strength)}catch(x){}
  return true;
 }
 function pallySfxLineCall(line){
@@ -1055,8 +1073,8 @@ function pallyBallSounds(opts){
   const o=opts||{},line=o.line||"straight";
   if(!pallyNewSoundOn())return false;
   if(!pallyAudioCtx())return false;
-  if(o.illegal){pallySfxLineCall(line);return true}
-  pallySfxBounce(line);
+  if(o.illegal){pallySfxLineCall(line);pallyCrowdSwell(0.12);return true}
+  pallySfxBounce(line,o.length);
   pallySfxLineCall(line);
   if(o.out){pallySfxWickets(line);pallySfxCrowd(0.45)}
   else{
@@ -1068,13 +1086,44 @@ function pallyBallSounds(opts){
  }catch(x){return false}
 }
 /* A soft pad and a small looping tune made with Web Audio only. It runs
-   while a match is live and pauses when sound is off or the result shows. */
-const PALLY_MUSIC_CHORDS=[[261.63,329.63,392.00],[220.00,261.63,329.63],[174.61,220.00,261.63],[196.00,246.94,293.66]];
-const PALLY_MUSIC_MELODY=[523.25,0,659.25,587.33,523.25,0,783.99,659.25,440,0,523.25,493.88,440,0,659.25,587.33];
+   while a match is live and pauses when sound is off or the result shows.
+   v15: a new tune (G - Em - C - D, 120 bpm) with a kick, clap and hat beat,
+   a bass line and a new melody, mixed noticeably louder than v14. */
+const PALLY_MUSIC_CHORDS=[[196.00,246.94,293.66],[164.81,196.00,246.94],[130.81,164.81,196.00],[146.83,185.00,220.00]];
+const PALLY_MUSIC_MELODY=[392.00,0,440.00,493.88,587.33,0,493.88,440.00,329.63,392.00,440.00,0,493.88,587.33,659.25,587.33];
+const PALLY_MUSIC_BASS=[98.00,98.00,82.41,82.41,65.41,65.41,73.42,73.42];
+const PALLY_MUSIC_SCALE=1.6;
 const pallyMusic={playing:false,ctx:null,master:null,timer:null,nodes:[]};
 function pallyMusicGain(){
- const v=player&&player.settings?Number(player.settings.bgmVolume):0.25;
- return Math.max(0,Math.min(1,Number.isFinite(v)?v:0.25));
+ const v=player&&player.settings?Number(player.settings.bgmVolume):0.35;
+ const raw=Math.max(0,Math.min(1,Number.isFinite(v)?v:0.35));
+ return Math.min(0.6,raw*PALLY_MUSIC_SCALE);
+}
+function pallyMusicBeat(ctx,master,when,kind){
+ try{
+  if(kind==="kick"){
+   const osc=ctx.createOscillator(),g=pallyEnvelope(ctx,when,0.005,0.18,0.45);
+   if(!osc||!g)return;
+   osc.type="sine";
+   pallyParam(osc.frequency,"setValueAtTime",140,when);
+   pallyParam(osc.frequency,"exponentialRampToValueAtTime",48,when+0.16);
+   osc.connect(g);g.connect(master);osc.start(when);osc.stop(when+0.22);pallyMusic.nodes.push(osc);
+   return;
+  }
+  const buf=pallyNoiseBuffer(ctx);if(!buf)return;
+  const src=ctx.createBufferSource();src.buffer=buf;src.loop=true;
+  const peak=kind==="clap"?0.18:0.07,dur=kind==="clap"?0.09:0.035;
+  const g=pallyEnvelope(ctx,when,0.004,dur,peak);
+  if(!g)return;
+  let node=src;
+  if(typeof ctx.createBiquadFilter==="function"){
+   const f=ctx.createBiquadFilter();f.type=kind==="clap"?"bandpass":"highpass";
+   const hz=kind==="clap"?1800:6500;
+   if(f.frequency){pallyParam(f.frequency,"setValueAtTime",hz,when);try{f.frequency.value=hz}catch(x){}}
+   node.connect(f);node=f;
+  }
+  node.connect(g);g.connect(master);src.start(when);src.stop(when+dur+0.05);pallyMusic.nodes.push(src);
+ }catch(x){}
 }
 function pallyScheduleMusicLoop(){
  try{
@@ -1085,23 +1134,34 @@ function pallyScheduleMusicLoop(){
    const t=now+i*2;
    chord.forEach(freq=>{
     try{
-     const osc=ctx.createOscillator(),g=pallyEnvelope(ctx,t,0.55,1.95,0.075);
+     const osc=ctx.createOscillator(),g=pallyEnvelope(ctx,t,0.35,1.95,0.14);
      if(!osc||!g)return;
      osc.type=i%2?"sine":"triangle";pallyParam(osc.frequency,"setValueAtTime",freq,t);
      osc.connect(g);g.connect(master);osc.start(t);osc.stop(t+2);pallyMusic.nodes.push(osc);
     }catch(x){}
    });
+   [0,1.0].forEach(off=>pallyMusicBeat(ctx,master,t+off,"kick"));
+   [0.5,1.5].forEach(off=>pallyMusicBeat(ctx,master,t+off,"clap"));
+   [0.25,0.75,1.25,1.75].forEach(off=>pallyMusicBeat(ctx,master,t+off,"hat"));
+  });
+  PALLY_MUSIC_BASS.forEach((freq,i)=>{
+   try{
+    const t=now+i*1,osc=ctx.createOscillator(),g=pallyEnvelope(ctx,t,0.02,0.8,0.22);
+    if(!osc||!g)return;
+    osc.type="triangle";pallyParam(osc.frequency,"setValueAtTime",freq,t);
+    osc.connect(g);g.connect(master);osc.start(t);osc.stop(t+0.85);pallyMusic.nodes.push(osc);
+   }catch(x){}
   });
   PALLY_MUSIC_MELODY.forEach((freq,i)=>{
    if(!freq)return;
    try{
-    const t=now+i*0.5,osc=ctx.createOscillator(),g=pallyEnvelope(ctx,t,0.03,0.4,0.085);
+    const t=now+i*0.5,osc=ctx.createOscillator(),g=pallyEnvelope(ctx,t,0.02,0.42,0.26);
     if(!osc||!g)return;
     osc.type="sine";pallyParam(osc.frequency,"setValueAtTime",freq,t);
-    osc.connect(g);g.connect(master);osc.start(t);osc.stop(t+0.45);pallyMusic.nodes.push(osc);
+    osc.connect(g);g.connect(master);osc.start(t);osc.stop(t+0.47);pallyMusic.nodes.push(osc);
    }catch(x){}
   });
-  if(pallyMusic.nodes.length>180)pallyMusic.nodes=pallyMusic.nodes.slice(-120);
+  if(pallyMusic.nodes.length>240)pallyMusic.nodes=pallyMusic.nodes.slice(-160);
  }catch(x){}
 }
 function pallyStartMusic(){
@@ -1160,6 +1220,124 @@ function pallySyncMusic(){
    else if(pallyMusic.master){try{if(pallyMusic.master.gain)pallyMusic.master.gain.value=pallyMusicGain()}catch(x){}}
   }else if(pallyMusic.playing)pallyStopMusic();
  }catch(x){console.warn("procedural music",x)}
+ try{pallySyncCrowd()}catch(x){console.warn("crowd ambience",x)}
+}
+/* v15: a low crowd murmur runs through the whole match. Two band-limited
+   brown-noise layers sway slowly, and a boundary or wicket swells them. */
+const pallyCrowd={playing:false,ctx:null,master:null,src:null,src2:null,timer:null,level:0,swellUntil:0};
+function pallyCrowdNoiseBuffer(ctx){
+ try{
+  if(pallyAudio.crowdNoise&&pallyAudio.crowdNoiseCtx===ctx)return pallyAudio.crowdNoise;
+  const rate=Number(ctx.sampleRate)||44100,len=Math.max(1,Math.floor(rate*2.5));
+  const buf=ctx.createBuffer(1,len,rate);
+  const data=buf&&buf.getChannelData?buf.getChannelData(0):null;
+  if(data){let last=0;for(let i=0;i<len;i++){const w=Math.random()*2-1;last=last*0.86+w*0.14;data[i]=last*3.2}}
+  pallyAudio.crowdNoise=buf;pallyAudio.crowdNoiseCtx=ctx;
+  return buf;
+ }catch(x){return null}
+}
+function pallyCrowdWanted(){
+ if(SIM_QUIET)return false;
+ if(!player||!player.settings)return false;
+ if(player.settings.newSound===false)return false;
+ if(!player.settings.sfx)return false;
+ if(typeof auth!=="undefined"&&(!auth.currentUser))return false;
+ if(page==="match")return !!(match&&!match.done);
+ if(page==="bbl"){try{const s=bblGet();return !!(s&&s.step!=="done")}catch(x){return false}}
+ return false;
+}
+function pallyCrowdBaseLevel(){
+ const lvl=pallySfxLevel();
+ return Math.max(0.02,0.09*lvl);
+}
+function pallyCrowdSetTarget(target,seconds){
+ const ctx=pallyCrowd.ctx,g=pallyCrowd.master;
+ if(!ctx||!g||!g.gain)return;
+ const t=(ctx.currentTime||0),cur=Number(g.gain.value)||0,goal=Math.max(0.0001,target);
+ try{
+  if(g.gain.setValueAtTime)g.gain.setValueAtTime(cur,t);
+  if(g.gain.linearRampToValueAtTime)g.gain.linearRampToValueAtTime(goal,t+Math.max(0.05,seconds||1));
+  else g.gain.value=goal;
+ }catch(x){try{g.gain.value=goal}catch(y){}}
+ pallyCrowd.level=target;pallyAudioState.crowdAmbience=target;
+}
+function pallyStartCrowd(){
+ if(pallyCrowd.playing)return false;
+ if(!pallyNewSoundOn())return false;
+ const ctx=pallyAudioCtx();if(!ctx)return false;
+ try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
+ try{
+  const buf=pallyCrowdNoiseBuffer(ctx);if(!buf)return false;
+  const master=ctx.createGain();if(!master)return false;
+  const base=pallyCrowdBaseLevel();
+  if(master.gain)master.gain.value=base;
+  master.connect(ctx.destination);
+  const layer=(freq,q,deg)=>{
+   const src=ctx.createBufferSource();src.buffer=buf;src.loop=true;
+   let node=src;
+   if(typeof ctx.createBiquadFilter==="function"){
+    const f=ctx.createBiquadFilter();f.type="bandpass";
+    if(f.frequency){pallyParam(f.frequency,"setValueAtTime",freq,ctx.currentTime||0);try{f.frequency.value=freq}catch(x){}}
+    if(f.Q){try{f.Q.value=q}catch(x){}}
+    node.connect(f);node=f;
+   }
+   const g=ctx.createGain();if(g&&g.gain)g.gain.value=deg;
+   node.connect(g);g.connect(master);
+   src.start(ctx.currentTime||0);
+   return src;
+  };
+  pallyCrowd.ctx=ctx;pallyCrowd.master=master;
+  pallyCrowd.src=layer(420,0.6,0.85);
+  pallyCrowd.src2=layer(1150,0.8,0.35);
+  pallyCrowd.playing=true;pallyCrowd.level=base;pallyAudioState.crowdAmbience=base;
+  const sway=()=>{
+   if(!pallyCrowd.playing)return;
+   if(Date.now()<pallyCrowd.swellUntil)return;
+   const factor=0.55+Math.random()*0.9;
+   pallyAudioState.crowdSwings++;
+   pallyCrowdSetTarget(pallyCrowdBaseLevel()*factor,1.6);
+  };
+  pallyCrowd.timer=setInterval(sway,1800);
+  if(pallyCrowd.timer&&typeof pallyCrowd.timer.unref==="function")pallyCrowd.timer.unref();
+  return true;
+ }catch(x){
+  try{pallyStopCrowd()}catch(y){}
+  return false;
+ }
+}
+function pallyStopCrowd(){
+ const was=pallyCrowd.playing;
+ if(pallyCrowd.timer){clearInterval(pallyCrowd.timer);pallyCrowd.timer=null}
+ pallyCrowd.playing=false;
+ for(const src of [pallyCrowd.src,pallyCrowd.src2]){if(src){try{src.stop()}catch(x){}try{src.disconnect()}catch(x){}}}
+ pallyCrowd.src=null;pallyCrowd.src2=null;
+ if(pallyCrowd.master){try{pallyCrowd.master.disconnect()}catch(x){}}
+ pallyCrowd.master=null;pallyCrowd.ctx=null;pallyCrowd.level=0;pallyCrowd.swellUntil=0;
+ pallyAudioState.crowdAmbience=0;pallyAudioState.crowdBoost=0;
+ return was;
+}
+function pallyCrowdSwell(strength){
+ if(!pallyCrowd.playing)return false;
+ const s=Math.max(0.1,Math.min(1,Number(strength)||0.6));
+ pallyCrowd.swellUntil=Date.now()+1400;
+ pallyAudioState.crowdBoost++;
+ pallyCrowdSetTarget(pallyCrowdBaseLevel()*(1+2.6*s),0.18);
+ try{
+  const token=Date.now();
+  const settle=()=>{
+   if(!pallyCrowd.playing||token!==pallyCrowd.swellUntil)return;
+   pallyCrowdSetTarget(pallyCrowdBaseLevel()*(0.7+Math.random()*0.6),1.5);
+  };
+  const h=setTimeout(settle,1500);
+  if(h&&typeof h.unref==="function")h.unref();
+ }catch(x){}
+ return true;
+}
+function pallySyncCrowd(){
+ if(pallyCrowdWanted()){
+  if(!pallyCrowd.playing)pallyStartCrowd();
+  else pallyCrowdSetTarget(pallyCrowdBaseLevel()*0.85,0.8);
+ }else if(pallyCrowd.playing)pallyStopCrowd();
 }
 
 /* ==================================================================
@@ -1411,7 +1589,7 @@ bgmAudio.src=soundUrl(BGM_PATH);bgmAudio.load();
 let bgmFadeTimer=null,bgmPlayPending=false,bgmFadeToken=0;
 function fadeBgm(target,duration=750){
  target=Math.max(0,Math.min(1,Number(target)||0));
- if(target<=0)pallyStopMusic();
+ if(target<=0){pallyStopMusic();pallyStopCrowd()}
  ++bgmFadeToken;
  if(bgmFadeTimer){clearInterval(bgmFadeTimer);bgmFadeTimer=null}
  const start=bgmAudio.volume,steps=15,delta=(target-start)/steps,token=bgmFadeToken;
@@ -2278,7 +2456,7 @@ function doPlayerBowl(deliveryKey){
  let res=deliveryResult(deliveryKey,strikerCat);
  const lineKey=typeof pallyLineForDelivery==="function"?pallyLineForDelivery(deliveryKey):"straight";
  const illegal=!!(res.nb||res.wd);
- if(typeof pallyBallSounds==="function")pallyBallSounds({line:lineKey,out:!!res.wkt,runs:res.r||0,four:res.r===4,six:res.r===6,illegal});
+ if(typeof pallyBallSounds==="function")pallyBallSounds({line:lineKey,length:deliveryKey,out:!!res.wkt,runs:res.r||0,four:res.r===4,six:res.r===6,illegal});
  inn.balls++;if(isTest())match.testBallsUsed++;
  if(!illegal)match.playerBallsBowled++;
  if(isTeamMode(matchSetupState.mode))recordTeamBowlingBall(res);
@@ -5038,7 +5216,7 @@ function bblDeliver(deliveryKey){
  const res=deliveryResult(deliveryKey,bat&&bat.cat);
  const lineKey=typeof pallyLineForDelivery==="function"?pallyLineForDelivery(deliveryKey):"straight";
  const illegal=!!(res.nb||res.wd);
- if(typeof pallyBallSounds==="function")pallyBallSounds({line:lineKey,out:!!res.wkt,runs:res.r||0,four:res.r===4,six:res.r===6,illegal});
+ if(typeof pallyBallSounds==="function")pallyBallSounds({line:lineKey,length:deliveryKey,out:!!res.wkt,runs:res.r||0,four:res.r===4,six:res.r===6,illegal});
  if(illegal){
   s.score.runs+=1;s.bowlerRuns[s.bowlerIdx]=(s.bowlerRuns[s.bowlerIdx]||0)+1;
   if(res.nb)s.bowlerNoBalls[s.bowlerIdx]=(s.bowlerNoBalls[s.bowlerIdx]||0)+1;
@@ -5628,25 +5806,39 @@ function startQuickMatch(){
  matchSetupState={overs:5,format:"T20",innings:2,wicketsLimit:5,mode:"cpu",toss:"H"};
  startMatch();
 }
+function simpleMusicLevel(){
+ if(!player.settings.bgm)return "off";
+ return Number(player.settings.bgmVolume??.35)<0.3?"low":"medium";
+}
 function simpleSettingsScreen(){
  const snd=!!(player.settings.commentary||player.settings.sfx);
+ const lvl=simpleMusicLevel();
  return simpleTopBar()+'<div class="screen simple-settings"><h1 id="settingsHeading" tabindex="-1">Settings</h1>'
  +'<label class="s-toggle"><input id="s_sound" type="checkbox" '+(snd?'checked':'')+'> Sound on (commentary and effects)</label>'
  +'<label class="s-toggle"><input id="s_newsound" type="checkbox" '+(player.settings.newSound!==false?'checked':'')+'> Naya sound (stereo ball sounds and background music)</label>'
+ +'<label class="s-toggle">Background music <select id="s_bgmlevel" style="min-height:44px;font-size:16px">'
+ +'<option value="off"'+(lvl==="off"?' selected':'')+'>Off</option>'
+ +'<option value="low"'+(lvl==="low"?' selected':'')+'>Low</option>'
+ +'<option value="medium"'+(lvl==="medium"?' selected':'')+'>Medium</option>'
+ +'</select></label>'
  +'<label class="s-toggle"><input id="s_tts" type="checkbox" '+(player.settings.tts?'checked':'')+'> Voice announcement (TTS) on</label>'
  +'<button id="saveSimpleSettings" style="width:100%;min-height:56px;font-size:18px">Save</button>'
  +'<p><button type="button" class="secondary" style="width:100%;min-height:52px" data-p="home">Home</button></p></div>';
 }
 function saveSimpleSettings(){
- const sndEl=document.getElementById("s_sound"),ttsEl=document.getElementById("s_tts"),nsEl=document.getElementById("s_newsound");
+ const sndEl=document.getElementById("s_sound"),ttsEl=document.getElementById("s_tts"),nsEl=document.getElementById("s_newsound"),lvlEl=document.getElementById("s_bgmlevel");
  const snd=!!(sndEl&&sndEl.checked);
  const tts=!!(ttsEl&&ttsEl.checked);
  const ns=nsEl?!!nsEl.checked:player.settings.newSound!==false;
- player.settings.commentary=snd;player.settings.sfx=snd;player.settings.bgm=snd;player.settings.tts=tts;player.settings.newSound=ns;
+ const lvl=lvlEl&&lvlEl.value?String(lvlEl.value):simpleMusicLevel();
+ player.settings.commentary=snd;player.settings.sfx=snd;player.settings.tts=tts;player.settings.newSound=ns;
+ player.settings.bgm=snd&&lvl!=="off";
+ if(lvl==="low")player.settings.bgmVolume=0.2;
+ else if(lvl==="medium")player.settings.bgmVolume=0.4;
  saveLocal();
  syncBgm();
  msg="Settings saved.";
- announce("Settings saved. Sound "+(snd?"on":"off")+", Naya sound "+(ns?"on":"off")+", voice announcement "+(tts?"on":"off")+".",true);
+ announce("Settings saved. Sound "+(snd?"on":"off")+", Naya sound "+(ns?"on":"off")+", background music "+lvl+", voice announcement "+(tts?"on":"off")+".",true);
  pushCloud();
  render();
 }

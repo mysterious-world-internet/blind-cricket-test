@@ -1,3 +1,60 @@
+# Blind Cricket test site update (1 Jan 2027, v15)
+
+Files: `index.html` (guest build, no sign-in, no network calls), `sw.js` (cache VERSION v14 -> v15), `UPDATE_NOTES.md`.
+Commit message: "v15: crowd ambience, clearer ball sounds, louder background music".
+
+## v15 me kya badla
+
+### 1. Naya background music tune (v14 wala loop hataya, naya tune)
+- Purana C - Am - F - G pad + tune hata diya. Naya tune: G - Em - C - D, 120 bpm, 8 second loop.
+- Naya beat: kick (beats 1 aur 3), clap (beats 2 aur 4), hat (off-beats) + bass line + nayi melody (G4 A4 B4 D5 ... E4 E5).
+- Volume ab clearly audible hai: master gain `bgmVolume` ko 1.6x kastra hai (max 0.6), note peaks bhi badhe (pad 0.14, melody 0.26, bass 0.22, kick 0.45, clap 0.18, hat 0.07). Purane v14 se lagbhag 6-7 guna loud, par clipping ke liye jagah bachi hai.
+- Default `bgmVolume` 0.25 se 0.35 (medium) kiya; purane saved 0.25 wale users ko low (master 0.4) milega jo phir bhi v14 se kaafi loud hai.
+- Background music match/BBL live hone par chalta hai, result/quit/sound off par ruk jata hai (v14 jaisa hi; purana b_g_m.mp3 layer waise hi hai, kuch remove nahi kiya).
+
+### 2. Continuous crowd ambience
+- Match/BBL chalte waqt hamesha ek halki crowd murmur: do bandpass-shped brown-noise layers (420 Hz Q 0.6 + 1150 Hz Q 0.8), looped 2.5s buffer, master ~0.09 * sfx level.
+- Slow swells: har 1.8s par gain 0.55x se 1.45x ke beech dheere (1.6s ramp) hilti hai, to crowd "saans" leti dikhti hai.
+- Boundary (4/6) aur wicket par ambience turant upar (base x (1 + 2.6 x strength), 0.18s ramp) aur ~1.5s me wapas neeche. Illegal delivery par halka swell.
+- Match end / quit / BBL result / sound off / Naya sound off par crowd band; sirf music off ho to crowd chalta rehta hai.
+
+### 3. Clearer, length-based ball bounce
+- Bounce ab ~3x loud (peak 0.55-0.62 vs v14 0.26) aur length ke hisaab se alag: do-layer thud (sine sweep + triangle body + lowpass noise).
+- Length profiles (`PALLY_BOUNCE_LENGTHS`):
+  - bounce / good length: 175 -> 80 Hz, 0.20s, noise 360 Hz (default)
+  - skid (low fast): 235 -> 105 Hz, 0.13s, noise 900 Hz (sharp click-thud)
+  - loop (flighted): 128 -> 62 Hz, 0.26s, noise 230 Hz, 0.05s delay (soft bhoom)
+  - high bounce: 205 -> 92 Hz + 0.095s baad dusra uchhal (dobara thud, upar pan)
+  - fulltoss / wide: halka scuff
+- Bat crack pehle jaisa (bandpass 2300 + highpass 3800 + triangle 430), line pan leg=left / straight=centre / off=right waise hi.
+- Solo bowling aur BBL bowling me `pallyBallSounds` ab `length: deliveryKey` bhejta hai; batting shots default "bounce" use karte hain.
+
+### 4. Simple Settings me background music volume
+- Naya dropdown `s_bgmlevel`: Off / Low / Medium (default medium).
+  - Off -> bgm false
+  - Low -> bgm true, bgmVolume 0.2 (master 0.32)
+  - Medium -> bgm true, bgmVolume 0.4 (master 0.6 cap)
+- "Sound on" off karne par music bhi off (pehle jaisa). "Naya sound" toggle waise hi hai; advanced Settings ka bgm volume slider bhi waise hi kaam karta hai.
+- Save par announcement: "Settings saved. Sound on, Naya sound on, background music medium, voice announcement ...".
+
+### 5. Technical
+- `sw.js` VERSION v14 -> v15. `index.html` app_v15 build se rebuild (723,633 bytes).
+- `sounds/` folder bilkul untouched; saare purane clips/playClip/playImpact/result sounds waise hi.
+
+### Limitations
+- Real phone speaker par loudness/clipping headless test se verify nahi hota; volume phone ke media volume par bhi depend karta hai.
+- Crowd ambience synthetic brown noise hai, asli crowd recording nahi.
+- Batting shots me delivery length nahi hota, to wahan bounce default "bounce" profile use karta hai.
+- Music ke saath purana b_g_m.mp3 layer bhi chalta hai (v14 jaisa).
+
+### Tests
+- node --check app_v15.js pass; index.html se nikala script bhi pass
+- test_v15_audio.mjs (adapted v14 audio tests): 70 checks ALL PASS
+- test_v15_features.mjs (naya): 72 checks ALL PASS — length bounce pitches/loudness, crowd start/swell/stop/restart, nayi tune + beat nodes, music gain mapping, simple settings off/low/medium, sw v15, index rebuild
+- v15_test_simple_v12.mjs, v15_test_v13_features.mjs, v15_reg_test_v11.mjs, v15_reg_test_cup_v11.mjs (fails 0), v15_reg_test_rewards_v11.mjs, v15_reg_loadtest_v11.mjs (LOAD OK + flow) sab pass
+
+---
+
 # Blind Cricket test site update (1 Jan 2027, v14)
 
 Files: `index.html` (guest build, no sign-in, no network calls), `sw.js` (cache VERSION v13 -> v14), `UPDATE_NOTES.md`.
