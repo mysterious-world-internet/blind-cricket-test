@@ -1,3 +1,50 @@
+# Blind Cricket test site update (1 Jan 2027, v16)
+
+Files: `index.html` (guest build, no sign-in, no network calls), `sw.js` (cache VERSION v15 -> v16), `UPDATE_NOTES.md`.
+Commit message: "v16: Top Performers team fix, softer background music".
+
+## v16 me kya badla
+
+### 1. Top Performers me sahi team naam
+- Wajah: performers ledger har row ko sirf player ke naam se key karta tha, isliye ek hi naam wale do team ke players ek hi row me jud jate the aur usme pehli team ka naam chipak jata tha. Doosri galti: scorecard ki har innings ke bowlers ko usi innings ki batting team ka naam de diya jata tha, jabki bowler asal me dusri team ka hota hai.
+- Fix: ab row ka key player + team hai (purane saves ke plain-name rows chalte rehte hain; kisi naam ka naya team aaye to alag row `Name||Team` banti hai). Scorecard ke bowlers ko `perfOppTeam()` se doosri innings/team ka sahi naam milta hai.
+- Purani galat-team rows ke liye `perfRepairTeams()`: squad registry (aur current tournament scorecards) se un players ki team theek karta hai jinka naam sirf ek team me hai. "You", "My XI" jaise custom labels aur do team wale ambiguous naam nahi chhede jate.
+- Solo PLAY me player "You" aur computer "Computer XI" ke under hi rehta hai, tournament ya team match ke same-naam players se alag.
+- Tournament simulated scorecards, BBL scorecards, team match aur solo quick match — sab check kiye.
+
+### 2. Background music clips/crowd se dheemi
+- Music master gain aadha: `PALLY_MUSIC_SCALE` 1.6 -> 0.8 aur cap 0.6 -> 0.3. Low (bgmVolume 0.2) ka master 0.16, Medium (0.4) ka 0.3, default (0.35) ka 0.28 (pehle 0.32 / 0.6 / 0.56).
+- Purana b_g_m.mp3 layer bhi aadha: `pallyBgmFileGain()` = bgmVolume x 0.5 (max 0.25). Low 0.1, Medium 0.2, default 0.175.
+- Medium ab clip volume (0.8) ke saaf neeche hai, Low usse bhi dheema. Music ka sabse loud voice (kick 0.45 x 0.3 = 0.135) default bounce peak (0.62 x 0.8 = 0.496) aur clip sounds se kaafi neeche.
+- Crowd ambience louder allowed: base 0.09 x sfx -> 0.16 x sfx (default 0.072 -> 0.128), boundary/wicket par swell pehle jaisa 3.6x tak. Sirf music off ho to crowd chalta rehta hai.
+
+### 3. Ball delivery cue — ek ball par ek hi baar
+- Har ball ki apni awaaz: release par halka air whoosh (bandpass 700 Hz + 110 -> 64 Hz tone) aur pitch par ek bounce (length ke hisaab se sound). Pehle wale do-bounce design (pitch + second approach bounce) me se extra bounce hata diya, taaki ek ball = ek saaf cue.
+- Solo aur BBL dono: batter ke liye ball screen par aate hi ek baar cue bajta hai (key: match + innings + ball count; re-render par repeat nahi). Shot par sirf bat crack / wicket / line call bajta hai, ball dobara nahi.
+- Bowler jab delivery button dabata hai tab release + bounce + (0.34s baad) bat/wicket/line call ek hi baar chalte hain; render se duplicate nahi hota.
+- Illegal delivery (wide / full toss / high to B1) par bhi ek delivery cue + line call.
+- Naya sound off ho to delivery cue bilkul band.
+
+### 4. Technical
+- `sw.js` VERSION v15 -> v16. `index.html` naye v16 app se rebuild (729,597 bytes). `sounds/` folder bilkul untouched.
+- Visible UI, settings aur toggles waise hi.
+
+### Limitations
+- Purani merged rows jinke do alag team ke same-naam players ek hi row me jud chuke hain, unko alag karna possible nahi kyunki data mila hua hai; unke naye records alag sahi-team rows me aayenge. Unique naam wali purani wrong-team rows migration se theek ho jati hain.
+- Real phone speaker par loudness/clipping headless test se verify nahi hota; phone ka media volume bhi matter karta hai.
+- Crowd ambience synthetic brown noise hai, asli recording nahi.
+
+### Tests
+- node --check app_v16.js, index.html se nikala script, sw.js: pass
+- v16_test_audio.mjs (v15 audio tests adapted): 71 checks ALL PASS
+- v16_test_delivery.mjs (v15 delivery tests adapted, single bounce per ball): 23 checks ALL PASS
+- v16_test_features.mjs (v15 feature tests adapted): 73 checks ALL PASS
+- test_v16.mjs (naya): 78 checks ALL PASS — team labels (tournament/BBL/cup scorecard, solo PLAY, team match, same-name two teams, screen display, legacy repair), delivery once per ball + no re-render repeat (solo aur BBL), music/crowd volume balance.
+- Purane v15 tests (bina badle) expected fail: audio 2 (music gain > 0.5, sw v15), delivery 4 (purane 2-bounce expectations), features 6 (scale 1.6 / cap 0.6 / purani crowd base / sw v15) — kyunki ye purani loudness/2-bounce/sw v15 values check karte hain.
+- Regressions: v11 tests, cup v11 (fails 0), rewards v11, loadtest v11 (LOAD OK + flow), simple v12, v13 features: sab pass. (loadtest ek run me toss-loss random flake hua, phir 5/5 pass.)
+
+---
+
 # Blind Cricket test site update (1 Jan 2027, v15)
 
 Files: `index.html` (guest build, no sign-in, no network calls), `sw.js` (cache VERSION v14 -> v15), `UPDATE_NOTES.md`.
