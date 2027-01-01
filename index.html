@@ -447,7 +447,7 @@ function tournamentUnlocked(t,p){return p.matches>=t.reqMatches&&p.wins>=t.reqWi
 /* ==================================================================
    2. PLAYER DATA STRUCTURE
    ================================================================== */
-const DEFAULT_SETTINGS={tts:true,commentary:true,sfx:true,bgm:true,bgmVolume:.25,commentaryVolume:.8,sfxVolume:.8,commentator:"extra_default",runnerCue:false,gearBonuses:false};
+const DEFAULT_SETTINGS={tts:true,commentary:true,sfx:true,bgm:true,newSound:true,bgmVolume:.25,commentaryVolume:.8,sfxVolume:.8,commentator:"extra_default",runnerCue:false,gearBonuses:false};
 const base={
  uid:"",email:"",name:"Player",photoURL:"",balance:2000,level:1,xp:0,
  matches:0,wins:0,losses:0,runs:0,wickets:0,fours:0,sixes:0,fifties:0,centuries:0,
@@ -846,13 +846,14 @@ function beep(freq,dur,type){
  if(SIM_QUIET)return;
  if(!player.settings.sfx)return;
  try{
-  actx=actx||new(window.AudioContext||window.webkitAudioContext)();
-  if(actx.state==="suspended")actx.resume().catch(()=>{});
-  let o=actx.createOscillator(),g=actx.createGain();
+  const c=pallyAudioCtx();if(!c)return;
+  actx=c;
+  if(c.state==="suspended"&&c.resume)c.resume().catch(()=>{});
+  let o=c.createOscillator(),g=c.createGain();
   o.type=type||"sine";o.frequency.value=freq||660;
-  g.gain.value=(player.settings.sfxVolume??.8)*.25;
-  o.connect(g);g.connect(actx.destination);
-  o.start();o.stop(actx.currentTime+(dur||.15));
+  if(g.gain)g.gain.value=(player.settings.sfxVolume??.8)*.25;
+  o.connect(g);g.connect(c.destination);
+  o.start();o.stop((c.currentTime||0)+(dur||.15));
  }catch{}
 }
 function levelUpBeep(){beep(523,.12);setTimeout(()=>beep(659,.12),120);setTimeout(()=>beep(784,.22),240)}
@@ -863,6 +864,303 @@ function b1RunnerCue(name){
 }
 function winBeep(){beep(784,.15);setTimeout(()=>beep(988,.25),150)}
 function loseBeep(){beep(300,.3,"sawtooth")}
+
+/* ==================================================================
+   v14: PROCEDURAL STEREO SOUND + WEB AUDIO BACKGROUND MUSIC
+   Every sound here is synthesized in the browser, so there are no new
+   files and it works offline. The AudioContext is created lazily on the
+   first tap or the first sound. If Web Audio is not available, every
+   call returns quietly and the existing clip sounds keep working.
+   ================================================================== */
+const PALLY_LINES={
+ leg:{pan:-0.65,label:"leg side (left)"},
+ straight:{pan:0,label:"straight (centre)"},
+ off:{pan:0.65,label:"off side (right)"}
+};
+const PALLY_SHOT_LINES={zero:"straight",single:"leg",double:"off",three:"leg",four:"off",five:"leg",six:"straight"};
+const PALLY_DELIVERY_LINES={bounce:"straight",skid:"off",loop:"straight",high:"leg",fulltoss:"straight",wide:"leg"};
+function pallyLineForShot(shotKey){return PALLY_SHOT_LINES[shotKey]||"straight"}
+function pallyLineForDelivery(deliveryKey){return PALLY_DELIVERY_LINES[deliveryKey]||"straight"}
+function pallyLinePan(line){return (PALLY_LINES[line]||PALLY_LINES.straight).pan}
+function pallyLineLabel(line){return (PALLY_LINES[line]||PALLY_LINES.straight).label}
+function pallyLineSuffix(line){return " Line: "+pallyLineLabel(line)+"."}
+const pallyAudioState={contexts:0,panMode:"none",fallback:false,calls:{bounce:0,bat:0,wickets:0,crowd:0,line:0},lastLine:"straight",lastPan:0,musicStarted:0,musicStopped:0,musicPlaying:false};
+const pallyAudio={ctx:null,unavailable:false,noise:null,noiseCtx:null};
+function pallyAudioDebug(){return JSON.parse(JSON.stringify(pallyAudioState))}
+function pallyAudioCtx(){
+ if(pallyAudio.ctx)return pallyAudio.ctx;
+ if(actx){pallyAudio.ctx=actx;return actx}
+ if(pallyAudio.unavailable)return null;
+ try{
+  const AC=window.AudioContext||window.webkitAudioContext;
+  if(!AC){pallyAudio.unavailable=true;pallyAudioState.fallback=true;return null}
+  const c=new AC();
+  pallyAudio.ctx=c;pallyAudioState.contexts++;
+  return c;
+ }catch(x){pallyAudio.unavailable=true;pallyAudioState.fallback=true;return null}
+}
+function pallyNewSoundOn(){
+ if(SIM_QUIET)return false;
+ if(!player||!player.settings)return false;
+ if(player.settings.newSound===false)return false;
+ return !!player.settings.sfx;
+}
+function pallySfxLevel(){
+ const v=player&&player.settings?player.settings.sfxVolume:0.8;
+ return Math.max(0,Math.min(1,Number.isFinite(Number(v))?Number(v):0.8));
+}
+function pallyParam(param,method,value,time){
+ try{
+  if(param&&typeof param[method]==="function"){if(time!=null)param[method](value,time);else param[method](value);return true}
+  if(param)param.value=value;
+ }catch(x){}
+ return false;
+}
+function pallyEnvelope(ctx,when,attack,dur,peak){
+ let g=null;
+ try{g=ctx.createGain()}catch(x){return null}
+ try{
+  const p=g.gain,hold=Math.max(0.001,when+attack);
+  pallyParam(p,"setValueAtTime",0.0001,when);
+  pallyParam(p,"linearRampToValueAtTime",Math.max(0.0001,peak),hold);
+  const fall=Math.max(hold+0.01,when+dur);
+  if(!pallyParam(p,"exponentialRampToValueAtTime",0.0001,fall))pallyParam(p,"linearRampToValueAtTime",0.0001,fall);
+ }catch(x){}
+ return g;
+}
+function pallyRoute(ctx,node,pan){
+ const level=Math.max(-1,Math.min(1,Number(pan)||0));
+ try{
+  if(typeof ctx.createStereoPanner==="function"){
+   const p=ctx.createStereoPanner();
+   if(p&&p.pan){pallyParam(p.pan,"setValueAtTime",level,ctx.currentTime||0);try{p.pan.value=level}catch(x){}}
+   node.connect(p);p.connect(ctx.destination);
+   pallyAudioState.panMode="stereo";
+   return p;
+  }
+ }catch(x){}
+ try{
+  if(typeof ctx.createGain==="function"&&typeof ctx.createChannelMerger==="function"){
+   const merger=ctx.createChannelMerger(2),gl=ctx.createGain(),gr=ctx.createGain();
+   const angle=(level+1)*Math.PI/4;
+   if(gl.gain)gl.gain.value=Math.cos(angle);
+   if(gr.gain)gr.gain.value=Math.sin(angle);
+   gl.connect(merger,0,0);gr.connect(merger,0,1);merger.connect(ctx.destination);
+   node.connect(gl);node.connect(gr);
+   pallyAudioState.panMode="equal-power";
+   return merger;
+  }
+ }catch(x){}
+ try{node.connect(ctx.destination);pallyAudioState.panMode="mono"}catch(x){}
+ return null;
+}
+function pallyNoiseBuffer(ctx){
+ try{
+  if(pallyAudio.noise&&pallyAudio.noiseCtx===ctx)return pallyAudio.noise;
+  const rate=Number(ctx.sampleRate)||44100,len=Math.max(1,Math.floor(rate*0.8));
+  const buf=ctx.createBuffer(1,len,rate);
+  const data=buf&&buf.getChannelData?buf.getChannelData(0):null;
+  if(data)for(let i=0;i<len;i++)data[i]=Math.random()*2-1;
+  pallyAudio.noise=buf;pallyAudio.noiseCtx=ctx;
+  return buf;
+ }catch(x){return null}
+}
+function pallyTone(ctx,type,freq,when,dur,peak,pan,freqEnd){
+ try{
+  const osc=ctx.createOscillator(),g=pallyEnvelope(ctx,when,Math.min(0.025,dur*0.2),dur,peak);
+  if(!osc||!g)return null;
+  osc.type=type||"sine";
+  pallyParam(osc.frequency,"setValueAtTime",freq,when);
+  if(freqEnd)pallyParam(osc.frequency,"exponentialRampToValueAtTime",Math.max(1,freqEnd),when+dur);
+  osc.connect(g);pallyRoute(ctx,g,pan);
+  osc.start(when);osc.stop(when+dur+0.05);
+  return osc;
+ }catch(x){return null}
+}
+function pallyNoise(ctx,when,dur,peak,pan,filterType,freq,q){
+ try{
+  const buf=pallyNoiseBuffer(ctx);if(!buf)return null;
+  const src=ctx.createBufferSource();src.buffer=buf;
+  const g=pallyEnvelope(ctx,when,Math.max(0.002,dur*0.08),dur,peak);
+  if(!g)return null;
+  let node=src;
+  if(typeof ctx.createBiquadFilter==="function"){
+   const f=ctx.createBiquadFilter();
+   f.type=filterType||"bandpass";
+   if(f.frequency){pallyParam(f.frequency,"setValueAtTime",freq||1200,when);try{f.frequency.value=freq||1200}catch(x){}}
+   if(f.Q&&q!=null){try{f.Q.value=q}catch(x){}}
+   node.connect(f);node=f;
+  }
+  node.connect(g);pallyRoute(ctx,g,pan);
+  src.start(when);src.stop(when+dur+0.05);
+  return src;
+ }catch(x){return null}
+}
+function pallySfxBounce(line){
+ if(!pallyNewSoundOn())return false;
+ const ctx=pallyAudioCtx();if(!ctx)return false;
+ try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
+ const pan=pallyLinePan(line),t=(ctx.currentTime||0)+0.005,lvl=pallySfxLevel()*0.75;
+ pallyAudioState.calls.bounce++;pallyAudioState.lastLine=line;pallyAudioState.lastPan=pan;
+ pallyTone(ctx,"sine",115,t,0.16,0.26*lvl,pan,58);
+ pallyNoise(ctx,t,0.09,0.10*lvl,pan,"lowpass",240,0.7);
+ return true;
+}
+function pallySfxBat(line,power){
+ if(!pallyNewSoundOn())return false;
+ const ctx=pallyAudioCtx();if(!ctx)return false;
+ try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
+ const pan=pallyLinePan(line),t=(ctx.currentTime||0)+0.04,lvl=pallySfxLevel()*0.8*(power||1);
+ pallyAudioState.calls.bat++;pallyAudioState.lastLine=line;pallyAudioState.lastPan=pan;
+ pallyNoise(ctx,t,0.075,0.30*lvl,pan,"bandpass",2300,1.1);
+ pallyNoise(ctx,t,0.045,0.16*lvl,pan,"highpass",3800,0.7);
+ pallyTone(ctx,"triangle",430,t,0.06,0.16*lvl,pan,170);
+ return true;
+}
+function pallySfxWickets(line){
+ if(!pallyNewSoundOn())return false;
+ const ctx=pallyAudioCtx();if(!ctx)return false;
+ try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
+ const pan=pallyLinePan(line),t=(ctx.currentTime||0)+0.04,lvl=pallySfxLevel()*0.8;
+ pallyAudioState.calls.wickets++;pallyAudioState.lastLine=line;pallyAudioState.lastPan=pan;
+ pallyNoise(ctx,t,0.12,0.24*lvl,pan,"bandpass",1250,0.9);
+ pallyTone(ctx,"triangle",760,t,0.05,0.20*lvl,pan,420);
+ pallyTone(ctx,"triangle",620,t+0.06,0.05,0.16*lvl,pan,340);
+ pallyTone(ctx,"triangle",910,t+0.12,0.06,0.15*lvl,pan,520);
+ return true;
+}
+function pallySfxCrowd(strength){
+ if(!pallyNewSoundOn())return false;
+ const ctx=pallyAudioCtx();if(!ctx)return false;
+ try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
+ const t=(ctx.currentTime||0)+0.03,lvl=pallySfxLevel()*Math.max(0.2,Math.min(1,Number(strength)||0.7));
+ pallyAudioState.calls.crowd++;
+ pallyNoise(ctx,t,1.5,0.15*lvl,0,"bandpass",850,0.55);
+ pallyNoise(ctx,t+0.12,1.3,0.08*lvl,0,"bandpass",1500,0.7);
+ return true;
+}
+function pallySfxLineCall(line){
+ if(!pallyNewSoundOn())return false;
+ const ctx=pallyAudioCtx();if(!ctx)return false;
+ try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
+ const pan=pallyLinePan(line),t=(ctx.currentTime||0)+0.005,lvl=pallySfxLevel()*0.5;
+ const notes=line==="leg"?[660,440]:line==="off"?[550,740]:[550,550];
+ pallyAudioState.calls.line++;pallyAudioState.lastLine=line;pallyAudioState.lastPan=pan;
+ pallyTone(ctx,"sine",notes[0],t,0.07,0.13*lvl,pan);
+ pallyTone(ctx,"sine",notes[1],t+0.085,0.09,0.11*lvl,pan);
+ return true;
+}
+function pallyBallSounds(opts){
+ try{
+  const o=opts||{},line=o.line||"straight";
+  if(!pallyNewSoundOn())return false;
+  if(!pallyAudioCtx())return false;
+  if(o.illegal){pallySfxLineCall(line);return true}
+  pallySfxBounce(line);
+  pallySfxLineCall(line);
+  if(o.out){pallySfxWickets(line);pallySfxCrowd(0.45)}
+  else{
+   const power=o.six?1.35:o.four?1.15:1;
+   pallySfxBat(line,power);
+   if(o.six||o.four)pallySfxCrowd(o.six?1:0.85);
+  }
+  return true;
+ }catch(x){return false}
+}
+/* A soft pad and a small looping tune made with Web Audio only. It runs
+   while a match is live and pauses when sound is off or the result shows. */
+const PALLY_MUSIC_CHORDS=[[261.63,329.63,392.00],[220.00,261.63,329.63],[174.61,220.00,261.63],[196.00,246.94,293.66]];
+const PALLY_MUSIC_MELODY=[523.25,0,659.25,587.33,523.25,0,783.99,659.25,440,0,523.25,493.88,440,0,659.25,587.33];
+const pallyMusic={playing:false,ctx:null,master:null,timer:null,nodes:[]};
+function pallyMusicGain(){
+ const v=player&&player.settings?Number(player.settings.bgmVolume):0.25;
+ return Math.max(0,Math.min(1,Number.isFinite(v)?v:0.25));
+}
+function pallyScheduleMusicLoop(){
+ try{
+  const ctx=pallyMusic.ctx,master=pallyMusic.master;
+  if(!ctx||!master)return;
+  const now=(ctx.currentTime||0)+0.06;
+  PALLY_MUSIC_CHORDS.forEach((chord,i)=>{
+   const t=now+i*2;
+   chord.forEach(freq=>{
+    try{
+     const osc=ctx.createOscillator(),g=pallyEnvelope(ctx,t,0.55,1.95,0.075);
+     if(!osc||!g)return;
+     osc.type=i%2?"sine":"triangle";pallyParam(osc.frequency,"setValueAtTime",freq,t);
+     osc.connect(g);g.connect(master);osc.start(t);osc.stop(t+2);pallyMusic.nodes.push(osc);
+    }catch(x){}
+   });
+  });
+  PALLY_MUSIC_MELODY.forEach((freq,i)=>{
+   if(!freq)return;
+   try{
+    const t=now+i*0.5,osc=ctx.createOscillator(),g=pallyEnvelope(ctx,t,0.03,0.4,0.085);
+    if(!osc||!g)return;
+    osc.type="sine";pallyParam(osc.frequency,"setValueAtTime",freq,t);
+    osc.connect(g);g.connect(master);osc.start(t);osc.stop(t+0.45);pallyMusic.nodes.push(osc);
+   }catch(x){}
+  });
+  if(pallyMusic.nodes.length>180)pallyMusic.nodes=pallyMusic.nodes.slice(-120);
+ }catch(x){}
+}
+function pallyStartMusic(){
+ if(pallyMusic.playing)return false;
+ const ctx=pallyAudioCtx();if(!ctx)return false;
+ try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
+ try{
+  const master=ctx.createGain();
+  try{if(master.gain)master.gain.value=pallyMusicGain()}catch(x){}
+  master.connect(ctx.destination);
+  pallyMusic.ctx=ctx;pallyMusic.master=master;pallyMusic.nodes=[];pallyMusic.playing=true;
+  pallyAudioState.musicStarted++;pallyAudioState.musicPlaying=true;
+  pallyScheduleMusicLoop();
+  const next=()=>{
+   if(!pallyMusic.playing)return;
+   pallyScheduleMusicLoop();
+   pallyMusic.timer=setTimeout(next,7850);
+   if(pallyMusic.timer&&typeof pallyMusic.timer.unref==="function")pallyMusic.timer.unref();
+  };
+  pallyMusic.timer=setTimeout(next,7850);
+  if(pallyMusic.timer&&typeof pallyMusic.timer.unref==="function")pallyMusic.timer.unref();
+  return true;
+ }catch(x){pallyMusic.playing=false;pallyAudioState.musicPlaying=false;return false}
+}
+function pallyStopMusic(){
+ const was=pallyMusic.playing;
+ if(pallyMusic.timer){clearTimeout(pallyMusic.timer);pallyMusic.timer=null}
+ pallyMusic.playing=false;pallyAudioState.musicPlaying=false;
+ const nodes=pallyMusic.nodes||[];
+ for(const n of nodes){try{n.stop()}catch(x){}try{n.disconnect()}catch(x){}}
+ pallyMusic.nodes=[];
+ const master=pallyMusic.master,ctx=pallyMusic.ctx;
+ if(master){
+  try{if(master.gain&&master.gain.cancelScheduledValues)master.gain.cancelScheduledValues(ctx?ctx.currentTime:0)}catch(x){}
+  try{if(master.gain)master.gain.value=0}catch(x){}
+  try{master.disconnect()}catch(x){}
+ }
+ pallyMusic.master=null;pallyMusic.ctx=null;
+ if(was)pallyAudioState.musicStopped++;
+ return was;
+}
+function pallyMusicWanted(){
+ if(!player||!player.settings)return false;
+ if(player.settings.newSound===false||!player.settings.bgm)return false;
+ if(SIM_QUIET)return false;
+ if(!player.settings.sfx&&!player.settings.commentary)return false;
+ if(typeof auth!=="undefined"&&(!auth.currentUser))return false;
+ if(page==="match")return !!(match&&!match.done);
+ if(page==="bbl"){try{const s=bblGet();return !!(s&&s.step!=="done")}catch(x){return false}}
+ return false;
+}
+function pallySyncMusic(){
+ try{
+  if(pallyMusicWanted()){
+   if(!pallyMusic.playing)pallyStartMusic();
+   else if(pallyMusic.master){try{if(pallyMusic.master.gain)pallyMusic.master.gain.value=pallyMusicGain()}catch(x){}}
+  }else if(pallyMusic.playing)pallyStopMusic();
+ }catch(x){console.warn("procedural music",x)}
+}
 
 /* ==================================================================
    15/16. COMMENTARY: normalize, pickClip, language pools
@@ -917,7 +1215,11 @@ const unlockAudioEl=new Audio();
 unlockAudioEl.src="data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 unlockAudioEl.volume=0;
 function unlockAudio(){
- try{if(actx&&actx.state==="suspended")actx.resume().catch(()=>{})}catch{}
+ try{
+  const c=pallyAudioCtx();
+  if(c&&c.state==="suspended"&&c.resume)c.resume().catch(()=>{});
+  if(actx&&actx.state==="suspended")actx.resume().catch(()=>{});
+ }catch{}
  if(!audioUnlocked){
   audioUnlocked=true;
   try{const p=unlockAudioEl.play();if(p&&p.catch)p.catch(()=>{})}catch{}
@@ -1099,6 +1401,7 @@ function playResultSound(win){
   });
  }
  win?winBeep():loseBeep();
+ try{pallySfxCrowd(win?0.9:0.35)}catch(x){}
 }
 function stopResultSound(){resultAudio.pause();resultAudio.currentTime=0}
 // Owner-uploaded background music file. Ensure its usage rights before public launch.
@@ -1108,6 +1411,7 @@ bgmAudio.src=soundUrl(BGM_PATH);bgmAudio.load();
 let bgmFadeTimer=null,bgmPlayPending=false,bgmFadeToken=0;
 function fadeBgm(target,duration=750){
  target=Math.max(0,Math.min(1,Number(target)||0));
+ if(target<=0)pallyStopMusic();
  ++bgmFadeToken;
  if(bgmFadeTimer){clearInterval(bgmFadeTimer);bgmFadeTimer=null}
  const start=bgmAudio.volume,steps=15,delta=(target-start)/steps,token=bgmFadeToken;
@@ -1129,6 +1433,7 @@ function syncBgm(){
  const url=soundUrl(BGM_PATH);
  if(bgmAudio.src!==new URL(url,location.href).href){bgmAudio.src=url;bgmAudio.load()}
  fadeBgm(player.settings.bgm&&auth.currentUser&&match&&!match.done?Number(player.settings.bgmVolume??.25):0);
+ pallySyncMusic();
 }
 
 function packLabel(id){return(MANIFEST[id]&&MANIFEST[id].label)||id}
@@ -1846,6 +2151,7 @@ function startMatch(){
  if(isTeamMode(m.mode))initTeamScore();
  syncBgm();
  page="match";
+ pallySyncMusic();
  saveMatchCheckpoint();
  render();
  // Read the toss instruction after the coin audio, never during commentary.
@@ -1913,6 +2219,8 @@ function doPlayerShot(shotKey){
  match.onStrikeNote="";
  let inn=currentInnings();
  let res=playerBats(shotKey);
+ const lineKey=typeof pallyLineForShot==="function"?pallyLineForShot(shotKey):"straight";
+ if(typeof pallyBallSounds==="function")pallyBallSounds({line:lineKey,out:!!res.out,runs:res.r||0,four:!!res.four,six:!!res.six});
  const battingIndex=isTeamMode(matchSetupState.mode)?match.teamBatting.striker:null;
   inn.balls++;if(isTest())match.testBallsUsed++;
  match.playerBallsFaced++;
@@ -1922,7 +2230,7 @@ function doPlayerShot(shotKey){
   const batterName=currentTeamBatter()?.name||"";
   if(isTeamMode(matchSetupState.mode)){recordTeamBattingBall(0,0,battingIndex,true);recordComputerBowlingBall(0,0,true);teamWicket();}
   let how=dismissalType();
-  match.text=commentaryLine("out",{how})+(batterName?" "+batterName+" is out.":"")+(match.onStrikeNote?" "+match.onStrikeNote:"");
+  match.text=commentaryLine("out",{how})+(batterName?" "+batterName+" is out.":"")+(match.onStrikeNote?" "+match.onStrikeNote:"")+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
   const outText=match.text;
   let outSaid=false;
   const sayOut=()=>{if(outSaid)return;outSaid=true;if(!match?.done)announce(outText+" "+scoreNow(),true)};
@@ -1940,11 +2248,11 @@ function doPlayerShot(shotKey){
   if(res.four){inn.fours++;match.playerBatFours++}
   if(res.six){inn.sixes++;match.playerBatSixes++}
   const base=commentaryLine(res.six?"6":res.four?"4":String(res.r),{runs});
-  match.text=(batterName?batterName+" ("+batterCategory+"): ":"")+withB1Note(base,runs!==res.r,runs);
+  match.text=(batterName?batterName+" ("+batterCategory+"): ":"")+withB1Note(base,runs!==res.r,runs)+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
   // Commentary names the physical shot (six/four); B1 bonus changes the score, not shot audio.
   // The live region always gets the outcome and the new score, even when a clip plays.
   const physical=res.r===0?"0 runs":res.r+" run"+(res.r===1?"":"s");
-  const liveLine=physical+(runs!==res.r?" (B1 double, "+runs+" runs)":"")+". "+scoreNow();
+  const liveLine=physical+(runs!==res.r?" (B1 double, "+runs+" runs)":"")+"."+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"")+" "+scoreNow();
   let ballSaid=false;
   const reportRuns=()=>{if(ballSaid)return;ballSaid=true;if(!match?.done)announce(liveLine,true)};
   const live=document.getElementById("live-urgent");if(live)live.textContent="";
@@ -1968,15 +2276,17 @@ function doPlayerBowl(deliveryKey){
  const opp=isTeamMode(matchSetupState.mode)?match.teamScore?.opponent:null;
  const strikerCat=opp&&opp.batters&&opp.batters[opp.striker]?(opp.batters[opp.striker].cat||""):"";
  let res=deliveryResult(deliveryKey,strikerCat);
- inn.balls++;if(isTest())match.testBallsUsed++;
+ const lineKey=typeof pallyLineForDelivery==="function"?pallyLineForDelivery(deliveryKey):"straight";
  const illegal=!!(res.nb||res.wd);
+ if(typeof pallyBallSounds==="function")pallyBallSounds({line:lineKey,out:!!res.wkt,runs:res.r||0,four:res.r===4,six:res.r===6,illegal});
+ inn.balls++;if(isTest())match.testBallsUsed++;
  if(!illegal)match.playerBallsBowled++;
  if(isTeamMode(matchSetupState.mode))recordTeamBowlingBall(res);
  if(isTeamMode(matchSetupState.mode)&&match.teamBowling)match.teamBowling.freeHitPending=false;
  if(illegal){
   inn.balls--;if(isTest())match.testBallsUsed--;
   const reason=res.wd?"wide":res.nbReason==="fulltoss"?"full toss without a bounce":res.nbReason==="high-b1"?"high bounce above the red line to a B1 batter":"illegal delivery";
-  match.text=res.wd?commentaryLine("wide"):commentaryLine("noball",{reason});
+  match.text=(res.wd?commentaryLine("wide"):commentaryLine("noball",{reason}))+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
   inn.runs+=1;match.playerRunsConceded+=1;match.aiExtras=(Number(match.aiExtras)||0)+1;
   if(res.nb)playClip("noball");
   match.bowlWicketStreak=0;
@@ -1985,7 +2295,7 @@ function doPlayerBowl(deliveryKey){
   match.aiBallsFaced=(Number(match.aiBallsFaced)||0)+1;
   inn.wickets++;match.playerBowlWickets++;match.bowlWicketStreak++;
   let how=dismissalType();
-  match.text=commentaryLine("bowlWkt",{how});
+  match.text=commentaryLine("bowlWkt",{how})+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
   playClip("out",how);announce(match.text+" "+scoreNow(),true);pushLog(how+". AI wicket "+inn.wickets+"/"+wicketsLimit());
   if(match.bowlWicketStreak>=3){player.hatTricks++;match.bowlWicketStreak=0;match.text+=" HAT-TRICK!";announce("Hat-trick!",true)}
  }else{
@@ -1994,7 +2304,7 @@ function doPlayerBowl(deliveryKey){
   inn.runs+=res.r;match.playerRunsConceded+=res.r;
   if(res.r===4){inn.fours++;match.aiFours=(Number(match.aiFours)||0)+1}
   if(res.r===6){inn.sixes++;match.aiSixes=(Number(match.aiSixes)||0)+1}
-  match.text=commentaryLine("bowl"+String(res.r),{runs:res.r});
+  match.text=commentaryLine("bowl"+String(res.r),{runs:res.r})+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
   playClip(res.r===6?"6":res.r===4?"4":String(res.r));
   announce(match.text+" "+scoreNow(),true);
   match.bowlWicketStreak=0;
@@ -3061,6 +3371,7 @@ function settingsScreen(){
  +'<label><input id="tts" type="checkbox" '+(player.settings.tts?"checked":"")+'> Text-to-speech</label>'
  +'<label><input id="com" type="checkbox" '+(player.settings.commentary?"checked":"")+'> Match commentary audio</label>'
  +'<label><input id="sfx" type="checkbox" '+(player.settings.sfx?"checked":"")+'> Sound effects</label>'
+ +'<label><input id="nsound" type="checkbox" '+(player.settings.newSound!==false?"checked":"")+'> Naya sound (procedural stereo ball sounds and background music)</label>'
  +'<label><input id="runnerCue" type="checkbox" '+(player.settings.runnerCue?"checked":"")+'> B1 runner audio cue (chime when a B1 batter takes strike)</label>'
  +'<label><input id="gearBonuses" type="checkbox" '+(player.settings.gearBonuses?"checked":"")+'> Equipment stat bonuses (off means Pure Skill, Equal Stats)</label>'
  +'<label><input id="bgm" type="checkbox" '+(player.settings.bgm?"checked":"")+(BGM_PATH?"":" disabled")+'> Background music'+(BGM_PATH?"":" (waiting for a music track)")+'</label>'
@@ -3342,7 +3653,7 @@ function resumeTournament(){
  const info=cupResumeInfo();
  if(!info){msg="No unfinished tournament to resume.";page="home";render();return}
  if(info.live){
-  page="bbl";msg="";render();
+  page="bbl";msg="";render();if(typeof syncBgm==="function")syncBgm();
   announce("Tournament resumed. "+info.c.label+". Match "+info.live.fixtureNo+" of "+info.total+" is in progress. "+bblScoreLine(info.live),true);
   return;
  }
@@ -4531,7 +4842,7 @@ function bblStartFixture(f){
  const live=bblLive();
  if(live){
   if(live.fixtureNo===f.no){
-   page="bbl";msg="";render();
+   page="bbl";msg="";render();if(typeof syncBgm==="function")syncBgm();
    announce("Match "+live.fixtureNo+" resumed where you left it. "+bblScoreLine(live),true);
    return;
   }
@@ -4557,6 +4868,7 @@ function bblStartFixture(f){
  bblSet(s);
  page="bbl";
  render();
+ if(typeof syncBgm==="function")syncBgm();
  announce("Toss time for "+c.myTeam+" versus "+oppTeam+". Call heads or tails.",true);
  playClip("toss",null,()=>speak(s.text),()=>speak(s.text));
 }
@@ -4692,12 +5004,14 @@ function bblShot(shotKey){
  const xi=bblXIFor(s);
  const bat=xi[s.striker];
  const res=playerBats(shotKey);
+ const lineKey=typeof pallyLineForShot==="function"?pallyLineForShot(shotKey):"straight";
+ if(typeof pallyBallSounds==="function")pallyBallSounds({line:lineKey,out:!!res.out,runs:res.r||0,four:!!res.four,six:!!res.six});
  s.score.balls++;s.batBalls[s.striker]=(s.batBalls[s.striker]||0)+1;
  let out=false;
  if(res.out){
   out=true;s.score.wickets++;s.out.push(s.striker);
   const how=dismissalType();
-  s.text=bblLine("out",{how})+" "+bat.name+" is out for "+s.batRuns[s.striker]+". Score "+s.score.runs+"/"+s.score.wickets+".";
+  s.text=bblLine("out",{how})+" "+bat.name+" is out for "+s.batRuns[s.striker]+". Score "+s.score.runs+"/"+s.score.wickets+"."+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
   s.striker=null;
   bblLog(s,how+". Wicket "+s.score.wickets+"/10, "+bat.name+" out");
   playClip("out",how);speak(s.text);
@@ -4707,7 +5021,7 @@ function bblShot(shotKey){
   s.score.runs+=runs;s.batRuns[s.striker]=(s.batRuns[s.striker]||0)+runs;
   if(res.four)s.score.fours++;if(res.six)s.score.sixes++;
   const base=bblLine(res.six?"6":res.four?"4":String(res.r),{runs:res.r});
-  s.text=bblB1(base,runs!==res.r,runs)+" "+bat.name+" "+s.batRuns[s.striker]+" ("+s.batBalls[s.striker]+"b). Score "+s.score.runs+"/"+s.score.wickets+".";
+  s.text=bblB1(base,runs!==res.r,runs)+" "+bat.name+" "+s.batRuns[s.striker]+" ("+s.batBalls[s.striker]+"b). Score "+s.score.runs+"/"+s.score.wickets+"."+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
   if([1,3,5].includes(res.r)&&s.nonStriker!=null){const t=s.striker;s.striker=s.nonStriker;s.nonStriker=t;}
   bblLog(s,(res.six?"six":res.four?"four":runs+" runs")+", "+bat.name+" — "+s.score.runs+"/"+s.score.wickets);
   playImpact();
@@ -4722,14 +5036,16 @@ function bblDeliver(deliveryKey){
  const bat=xi[s.striker];
  const bw=bblBowlXI(s)[s.bowlerIdx];
  const res=deliveryResult(deliveryKey,bat&&bat.cat);
+ const lineKey=typeof pallyLineForDelivery==="function"?pallyLineForDelivery(deliveryKey):"straight";
  const illegal=!!(res.nb||res.wd);
+ if(typeof pallyBallSounds==="function")pallyBallSounds({line:lineKey,out:!!res.wkt,runs:res.r||0,four:res.r===4,six:res.r===6,illegal});
  if(illegal){
   s.score.runs+=1;s.bowlerRuns[s.bowlerIdx]=(s.bowlerRuns[s.bowlerIdx]||0)+1;
   if(res.nb)s.bowlerNoBalls[s.bowlerIdx]=(s.bowlerNoBalls[s.bowlerIdx]||0)+1;
   if(res.wd)s.bowlerWides[s.bowlerIdx]=(s.bowlerWides[s.bowlerIdx]||0)+1;
   const why=res.wd?"Wide":res.nbReason==="fulltoss"?"No ball, full toss without a bounce":res.nbReason==="high-b1"?"No ball, high bounce above the red line to a B1 batter":"No ball";
   const reason=res.wd?"wide":res.nbReason==="fulltoss"?"full toss without a bounce":res.nbReason==="high-b1"?"high bounce above the red line to a B1 batter":"illegal delivery";
-  s.text=(res.wd?bblLine("wide"):bblLine("noball",{reason}))+" Score "+s.score.runs+"/"+s.score.wickets+".";
+  s.text=(res.wd?bblLine("wide"):bblLine("noball",{reason}))+" Score "+s.score.runs+"/"+s.score.wickets+"."+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
   bblLog(s,why+", 1 extra run");
   if(res.nb)playClip("noball",null,()=>speak(s.text));speak(s.text);
   bblSet(s);render();announce(s.text,true);return;
@@ -4741,7 +5057,7 @@ function bblDeliver(deliveryKey){
   out=true;s.score.wickets++;s.out.push(s.striker);
   s.bowlerWkts[s.bowlerIdx]=(s.bowlerWkts[s.bowlerIdx]||0)+1;
   const how=dismissalType();
-  s.text=bblLine("bowlWkt",{how})+" "+bw.name+" takes the wicket of "+bat.name+". Score "+s.score.runs+"/"+s.score.wickets+".";
+  s.text=bblLine("bowlWkt",{how})+" "+bw.name+" takes the wicket of "+bat.name+". Score "+s.score.runs+"/"+s.score.wickets+"."+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
   s.striker=null;
   bblLog(s,how+". Wicket "+s.score.wickets+"/10, "+bat.name+" out");
   playClip("out",how,null,()=>speak(s.text));speak(s.text);
@@ -4752,7 +5068,7 @@ function bblDeliver(deliveryKey){
   s.batRuns[s.striker]=(s.batRuns[s.striker]||0)+runs;
   if(res.r===4)s.score.fours++;if(res.r===6)s.score.sixes++;
   const base=bblLine("bowl"+String(res.r),{runs:res.r});
-  s.text=bblB1(base,runs!==res.r,runs)+" "+bat.name+" "+s.batRuns[s.striker]+" ("+s.batBalls[s.striker]+"b). Score "+s.score.runs+"/"+s.score.wickets+".";
+  s.text=bblB1(base,runs!==res.r,runs)+" "+bat.name+" "+s.batRuns[s.striker]+" ("+s.batBalls[s.striker]+"b). Score "+s.score.runs+"/"+s.score.wickets+"."+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
   if(res.r%2===1&&s.nonStriker!=null){const t=s.striker;s.striker=s.nonStriker;s.nonStriker=t;}
   bblLog(s,(res.r===6?"six":res.r===4?"four":runs+" runs")+", "+bat.name+" — "+s.score.runs+"/"+s.score.wickets);
   playClip(res.r===6?"6":res.r===4?"4":String(res.r),null,()=>speak(s.text));speak(s.text);
@@ -4827,7 +5143,7 @@ function bblEndInnings(s){
   c.lastResult={fixtureNo:s.fixtureNo,text:s.text,winner,tie};
   player.cup=c;saveLocal();pushCloud();
  }
- bblSet(s);render();announce(s.text,true);
+ bblSet(s);render();if(typeof fadeBgm==="function")fadeBgm(0);announce(s.text,true);
  // Match over: play the win or lose sting once the last ball's commentary ends.
  const bblWin=winner===s.myTeam;
  if(!tie)resultAfterFinalClip(bblWin);
@@ -5316,18 +5632,21 @@ function simpleSettingsScreen(){
  const snd=!!(player.settings.commentary||player.settings.sfx);
  return simpleTopBar()+'<div class="screen simple-settings"><h1 id="settingsHeading" tabindex="-1">Settings</h1>'
  +'<label class="s-toggle"><input id="s_sound" type="checkbox" '+(snd?'checked':'')+'> Sound on (commentary and effects)</label>'
+ +'<label class="s-toggle"><input id="s_newsound" type="checkbox" '+(player.settings.newSound!==false?'checked':'')+'> Naya sound (stereo ball sounds and background music)</label>'
  +'<label class="s-toggle"><input id="s_tts" type="checkbox" '+(player.settings.tts?'checked':'')+'> Voice announcement (TTS) on</label>'
  +'<button id="saveSimpleSettings" style="width:100%;min-height:56px;font-size:18px">Save</button>'
  +'<p><button type="button" class="secondary" style="width:100%;min-height:52px" data-p="home">Home</button></p></div>';
 }
 function saveSimpleSettings(){
- const sndEl=document.getElementById("s_sound"),ttsEl=document.getElementById("s_tts");
+ const sndEl=document.getElementById("s_sound"),ttsEl=document.getElementById("s_tts"),nsEl=document.getElementById("s_newsound");
  const snd=!!(sndEl&&sndEl.checked);
  const tts=!!(ttsEl&&ttsEl.checked);
- player.settings.commentary=snd;player.settings.sfx=snd;player.settings.bgm=snd;player.settings.tts=tts;
+ const ns=nsEl?!!nsEl.checked:player.settings.newSound!==false;
+ player.settings.commentary=snd;player.settings.sfx=snd;player.settings.bgm=snd;player.settings.tts=tts;player.settings.newSound=ns;
  saveLocal();
+ syncBgm();
  msg="Settings saved.";
- announce("Settings saved. Sound "+(snd?"on":"off")+", voice announcement "+(tts?"on":"off")+".",true);
+ announce("Settings saved. Sound "+(snd?"on":"off")+", Naya sound "+(ns?"on":"off")+", voice announcement "+(tts?"on":"off")+".",true);
  pushCloud();
  render();
 }
@@ -5794,6 +6113,7 @@ function bind(){
   player.settings.tts=document.getElementById("tts").checked;
   player.settings.commentary=document.getElementById("com").checked;
   player.settings.sfx=document.getElementById("sfx").checked;
+  const nsoundEl=document.getElementById("nsound");if(nsoundEl)player.settings.newSound=!!nsoundEl.checked;
   player.settings.bgm=document.getElementById("bgm").checked;
   player.settings.bgmVolume=Number(document.getElementById("bgmvol").value);
   player.settings.commentaryVolume=+document.getElementById("cvol").value;
@@ -5946,7 +6266,7 @@ function bind(){
  let cupSquadForm=document.getElementById("cupSquadForm");if(cupSquadForm)cupSquadForm.onsubmit=ev=>{ev.preventDefault();cupNextStep()};
  let cupStartBtn=document.getElementById("cupStart");if(cupStartBtn)cupStartBtn.onclick=cupStartTournament;
  let cupPlayBtn=document.getElementById("cupPlayBBL");if(cupPlayBtn)cupPlayBtn.onclick=()=>{const c=cupGet(),n=cupNextMine(c);if(c&&n)bblStartFixture(n.f)};
- let cupResumeBBLBtn=document.getElementById("cupResumeBBL");if(cupResumeBBLBtn)cupResumeBBLBtn.onclick=()=>{const s=bblLive();if(s){page="bbl";msg="";render();announce("Match "+s.fixtureNo+" resumed. "+bblScoreLine(s),true)}};
+ let cupResumeBBLBtn=document.getElementById("cupResumeBBL");if(cupResumeBBLBtn)cupResumeBBLBtn.onclick=()=>{const s=bblLive();if(s){page="bbl";msg="";render();if(typeof syncBgm==="function")syncBgm();announce("Match "+s.fixtureNo+" resumed. "+bblScoreLine(s),true)}};
  let cupChangeXIBtn=document.getElementById("cupChangeXI");if(cupChangeXIBtn)cupChangeXIBtn.onclick=cupXiOpen;
  document.querySelectorAll("[data-cup-xipick]").forEach(b=>b.onchange=()=>cupXiToggle(b.dataset.cupXipick,b.checked));
  document.querySelectorAll("[data-cup-xifilter]").forEach(b=>b.onclick=()=>{cupXiFilter=b.dataset.cupXifilter;render();});

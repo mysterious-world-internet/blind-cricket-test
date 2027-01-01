@@ -1,3 +1,52 @@
+# Blind Cricket test site update (1 Jan 2027, v14)
+
+Files: `index.html` (guest build, no sign-in, no network calls), `sw.js` (cache VERSION v13 -> v14), `UPDATE_NOTES.md`.
+Commit message: "v14: procedural stereo ball sounds and background music".
+
+## v14 me kya badla
+
+### 1. Naya procedural sound layer (Web Audio, bina kisi file ke)
+- Ball bounce on pitch: soft thud (low sine + lowpass noise).
+- Bat hit: crack (bandpass/highpass noise + short wooden tone).
+- Stumps/wicket: teen chhote wooden clicks + thud.
+- Crowd cheer swell: boundary (4/6), wicket aur result par halki noise swell.
+- Line call cue: do-note chime jo leg/straight/off side batata hai.
+- AudioContext pehle tap ya pehle sound par lazy banta hai; AudioContext na ho to sab calls chup-chaap purane clip sounds par chale jate hain.
+
+### 2. Stereo positioning + commentary line
+- Leg side = left (-0.65 pan), straight = centre (0), off side = right (+0.65).
+- StereoPannerNode use hota hai; na ho to equal-power fallback (do gain + channel merger).
+- Shot mapping: single/three/five leg, double/four off, zero/six straight.
+- Delivery mapping: bounce/loop/fulltoss straight, skid off, high/wide leg.
+- Commentary me line judti hai, jaise "Line: off side (right)." Solo match aur BBL dono me, live region me bhi.
+
+### 3. Purane sounds + naya toggle
+- Saare purane `playClip` / `playImpact` / result sound calls waise hi hain; naya sound unke saath halka layer hota hai.
+- Settings me naya toggle "Naya sound" (default on) simple aur advanced dono settings me. Off karte hi procedural ball sounds aur naya music band.
+
+### 4. Web Audio background music loop
+- Soft pad chords (C - Am - F - G) + simple pentatonic tune, ~8 second loop, Web Audio se banta hai, koi external file nahi.
+- Volume bgmVolume se juda hai (low volume), match/BBL live hone par chalta hai, result/quit/sound off par ruk jata hai.
+
+### 5. Technical
+- `sw.js` VERSION v13 -> v14. `index.html` app_v14 build se rebuild (714,486 bytes).
+- `sounds/` folder bilkul untouched.
+
+### Limitations
+- Real phone par audio/TalkBack behaviour headless test se verify nahi hota; browser ka Web Audio support depend karta hai.
+- Naya music purane b_g_m.mp3 ke neeche halka layer hota hai (newSound on hone par).
+- Ringtone/line cues bahut halke rakhe gaye hain; volume phone ke media volume se control hoga.
+
+### Tests
+- node --check app_v14.js pass; extracted index script node --check pass
+- test_v14_audio.mjs 69 checks ALL PASS (stubbed AudioContext, stereo + equal-power + no-context fallback, music lifecycle)
+- v14_test_simple_v12.mjs ALL PASS (settings ab 3 inputs: Sound, Naya sound, TTS)
+- v14_test_v13_features.mjs ALL PASS (VERSION check v14 updated)
+- v14_reg_test_v11.mjs ALL PASS; v14_reg_test_cup_v11.mjs fails 0; v14_reg_test_rewards_v11.mjs ALL PASS; v14_reg_loadtest_v11.mjs LOAD OK + flow pass
+- Purani unmodified copies me sirf 2 expected assertions fail karti hain: settings input count (2 -> 3) aur sw.js VERSION v13 check.
+
+---
+
 # Blind Cricket test site update (1 Jan 2027, v13)
 
 Files: `index.html` (guest build, no sign-in, no network calls), `sw.js` (cache VERSION v12 -> v13), `UPDATE_NOTES.md`.
