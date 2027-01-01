@@ -782,8 +782,17 @@ function resumeMatch(){
  if(!resumableMatch()){msg="No saved match to resume.";page="home";render();return}
  const state=player.matchCheckpoint.state;
  if(state.match.careerLineageAtSave&&state.match.careerLineageAtSave!==careerLineage(player)){msg="Saved match belongs to different career progress. Both copies are kept. Review saved data before resuming.";announce(msg,true);syncStatus=msg;keepRecoveryCopy(player,null);page=recoveryChoices(player.uid).length?"recovery":"home";render();return}
- match=JSON.parse(JSON.stringify(state.match));if(!match.id)match.id=safeMatchId();if(!match.careerLineageAtSave)match.lineageUnproved=true;matchSetupState={...matchSetupState,...state.setup};activeCommentaryPack=pickPackForSetting(player.settings.commentator);
- page="match";pendingFriendId=match.friendChallengeId||null;syncBgm();announce("Match resumed"+(isTournamentMode(matchSetupState.mode)?" against "+opponentLabel(match.opponentTeam):"")+". "+(match.awaitingTossChoice?"Choose to bat or bowl first.":match.current==="player"?"You are batting.":"You are bowling."),true);render();
+ const savedSetup=state.setup||{};
+ match=JSON.parse(JSON.stringify(state.match));if(!match.id)match.id=safeMatchId();if(!match.careerLineageAtSave)match.lineageUnproved=true;
+ matchSetupState={...matchSetupState,...savedSetup,
+  overs:Number(savedSetup.overs)||Number(match.overs)||matchSetupState.overs,
+  wicketsLimit:Number(savedSetup.wicketsLimit)||Number(match.wicketsLimit)||matchSetupState.wicketsLimit,
+  innings:savedSetup.innings||(match.maxInnings===4?"test":"2"),
+  mode:savedSetup.mode||matchSetupState.mode};
+ activeCommentaryPack=pickPackForSetting(player.settings.commentator);
+ page="match";pendingFriendId=match.friendChallengeId||null;syncBgm();
+ announce("Match resumed"+(isTournamentMode(matchSetupState.mode)&&match.opponentTeam?" against "+opponentLabel(match.opponentTeam):"")+". "+matchSummaryLine()+(match.awaitingTossChoice?" Choose to bat or bowl first.":""),true);
+ render();
 }
 function e(x){return String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function need(){return player.level*350}
@@ -1011,7 +1020,10 @@ function pickDismissalClip(type){
  const generic=[];
  for(const [id,p] of [[pid,pack],...Object.entries(MANIFEST).filter(([id,p])=>id!==pid&&p.lang===language),...Object.entries(MANIFEST).filter(([id,p])=>p.lang!==language)])for(const path of p.events.out||[])
   if(/(?:^|\/)out(?:-\d+)?\.|gone|wicket|wicked|out sound clip|wkt st/i.test(path.split("/").at(-1)))generic.push({pid:id,path});
- if(generic.length)return generic[0];
+ if(generic.length){
+  const gk="generic:out";const gi=(clipCursor[gk]||0)%generic.length;clipCursor[gk]=gi+1;
+  return {pid:generic[gi].pid,path:generic[gi].path};
+ }
  for(const [id,p] of Object.entries(MANIFEST)){
   const exact=(p.events.out||[]).filter(path=>filter.test(path));
   if(exact.length)return rotateClip(id,"out:"+type,exact);
@@ -1019,6 +1031,48 @@ function pickDismissalClip(type){
  return null;
 }
 function dismissalType(){return ["Caught","Bowled","Run out","LBW","Stumped"][Math.floor(Math.random()*5)]}
+
+/* v13: one-line commentary is picked from 8 variants per outcome so the same
+   sentence does not repeat ball after ball. The sound clip names and every
+   playClip call stay exactly as they were. */
+const COMMENTARY_VARIANTS={
+ "0":["Dot ball. No run.","Beaten! No run.","Defended back, dot ball.","No run, fielded cleanly.","Swing and a miss, dot ball.","Straight to the fielder, no run.","Tight line, dot ball.","Blocked, no run."],
+ "1":["1 run scored.","Tucked away for a single.","Quick single taken.","Pushed into the gap for one.","Nudged for 1 run.","Easy single.","One run, good running.","Dabbed for a single."],
+ "2":["2 runs scored.","Driven for a couple.","Good running, 2 runs.","Placed in the gap for two.","Two runs taken.","Punched for a couple.","2 runs, sharp running.","Placed for two."],
+ "3":["3 runs scored.","Great running, three runs.","Driven into the gap for three.","Three runs taken.","Good placement for 3 runs.","Hard run three!","Three runs, excellent running.","Lofted into space for three."],
+ "4":["FOUR! Cracking shot.","FOUR! Right through the gap.","Boundary! Four runs.","Beautifully timed for four!","That's a four, raced to the fence.","Four runs, unstoppable.","Punched away for four!","FOUR! Perfect timing."],
+ "5":["5 runs scored.","Five runs taken with hard running.","Great effort, 5 runs.","Five runs! Excellent placement.","5 runs, all run hard.","Fielder cuts it off, five runs taken.","Five runs for the batter.","Superb running, 5 runs."],
+ "6":["SIX! Out of the park.","Big six!","Clean strike for six!","Over the boundary for six!","Maximum! Six runs.","Six runs, struck with power.","Into the stands, six!","SIX! What a hit."],
+ "out":["OUT! {how}. Wicket falls.","Gone! {how}. Big wicket.","{how}! The batter has to go.","OUT! {how}. That's the breakthrough.","Wicket! {how}. Back to the pavilion.","OUT! {how}. Huge moment.","{how}! Wicket down.","OUT! {how}. The batter is dismissed."],
+ "wide":["Wide! One extra run; the ball is bowled again.","That's a wide. One extra run.","Wide called. One run and the ball comes again.","Down the leg side, wide. One extra run.","Too wide! Extra run, ball to be bowled again.","Umpire signals wide. One extra run.","Wide ball, one extra run.","Wide! Free run for the batting side."],
+ "noball":["No ball, {reason}! One extra run; the ball is bowled again.","No ball called: {reason}. Extra run, bowl again.","{reason}: no ball! One extra run.","Umpire signals no ball, {reason}. Free run.","No ball! {reason}. One run added, same ball again.","Extra delivery: no ball, {reason}. One extra run.","No ball, {reason}. One run and the ball is re-bowled.","Call of no ball: {reason}. One extra run."],
+ "bowlWkt":["OUT! {how}. You've taken a wicket.","Wicket! {how}. Great ball.","GOT HIM! {how}. A wicket for you.","OUT! {how}. That's your breakthrough.","Wicket! {how}. Superb bowling.","OUT! {how}. You have the wicket.","Gone! {how}. Wicket to your name.","OUT! {how}. Brilliant delivery."],
+ "bowl0":["Dot ball. Excellent bowling.","No run, tight delivery.","Beaten! Dot ball.","Defended, no run.","Good ball, dot.","Blocked back, no run.","Straight to the fielder, dot ball.","Dot ball, pressure on."],
+ "bowl1":["1 run conceded.","Single taken.","Quick single off your bowling.","One run, good running.","Nudged for a single.","1 run given.","Single, fine fielding.","They take one."],
+ "bowl2":["2 runs conceded.","Couple taken.","Driven for two.","Good running, 2 runs.","Two runs off the bowling.","Placed for a couple.","2 runs given.","They take two."],
+ "bowl3":["3 runs conceded.","Three runs taken.","Good running for three.","3 runs off the bowling.","Placed for three.","Three runs given.","They run hard for three.","3 runs, fine placement."],
+ "bowl4":["FOUR conceded.","Boundary conceded, four runs.","That's four runs.","Four runs off the bowling.","FOUR! Good shot.","Four conceded through the gap.","Boundary! Four runs.","Four runs given."],
+ "bowl5":["5 runs conceded.","Five runs taken.","Good running for five.","5 runs off the bowling.","Five runs given.","They run hard for five.","Five runs, good placement.","Five runs, excellent running."],
+ "bowl6":["SIX conceded.","Big six conceded!","Six runs off the bowling.","SIX! Cleared the boundary.","Maximum conceded, six runs.","Six runs given.","That's gone for six!","SIX conceded, big hit."]
+};
+const commentaryLineLast={};
+function commentaryLine(kind,vars){
+ const pool=COMMENTARY_VARIANTS[String(kind)]||COMMENTARY_VARIANTS["0"];
+ let i=Math.floor(Math.random()*pool.length);
+ if(pool.length>1&&commentaryLineLast[kind]===i){
+  i=(i+1+Math.floor(Math.random()*(pool.length-1)))%pool.length;
+ }
+ commentaryLineLast[kind]=i;
+ return pool[i].replace(/\{(\w+)\}/g,(m,k)=>vars&&vars[k]!=null?String(vars[k]):m);
+}
+function withB1Note(line,b1,runs){
+ const base=String(line||"").trim().replace(/[.!]+$/,"");
+ return base+(b1?" (B1 double runs, "+runs+" runs).":".");
+}
+function scoreNow(){
+ const inn=currentInnings?currentInnings():null;
+ return inn?("Score "+inn.runs+" for "+inn.wickets+"."):"";
+}
 function completeFinalAudio(){const job=finalAudioWait;finalAudioWait=null;if(finalAudioTimer)clearTimeout(finalAudioTimer);finalAudioTimer=null;if(job)job()}
 function resultAfterFinalClip(win){
  const id=match?.id,uid=player.uid,generation=clipGeneration;
@@ -1039,7 +1093,10 @@ function playResultSound(win){
   resultAudio.src=soundUrl(clip.path);
   resultAudio.onerror=null;
   resultAudio.volume=player.settings.sfxVolume??.8;
-  resultAudio.play().catch(()=>{});
+  const started=resultAudio.play();
+  if(started&&started.catch)started.catch(error=>{
+   if(error&&error.name==="NotAllowedError")pendingSoundRetry=()=>{try{playResultSound(win)}catch(x){console.warn("result sound retry",x)}};
+  });
  }
  win?winBeep():loseBeep();
 }
@@ -1390,7 +1447,9 @@ function tossTextFromMatch(m){
  return "You "+(m.tossResult.won?"won":"lost")+" the toss. "+(m.battingFirst==="player"?"You batted first.":opponentLabel(m.opponentTeam||"Computer")+" batted first.");
 }
 function resultText(m){
+ if(!m)return "";
  if(m.result==="QUIT")return "You quit the match.";
+ if(m.resultLine)return m.resultLine;
  if(m.result==="DRAW")return "Match drawn.";
  if(m.result==="WIN")return "You won by "+Math.max(0,(m.playerTotal||0)-(m.aiTotal||0))+" runs.";
  return "You lost by "+Math.max(0,(m.aiTotal||0)-(m.playerTotal||0))+" runs.";
@@ -1416,18 +1475,23 @@ function normalMatchScorecard(){
  if(isTeamMode(matchSetupState.mode))return teamMatchScorecard(match,{teamA:"Your playing XI",teamB:opponentLabel(match.opponentTeam)+" XI"});
  const ps=match.sides?.player||{},as=match.sides?.ai||{};
  const pName=player.name||"You";
+ const snap=matchScoreSnapshot();
+ const aiBat=typeof match.aiBatRuns==="number"?match.aiBatRuns:Math.max(0,snap.oppRuns-(Number(match.aiExtras)||0));
+ const aiBalls=Number(match.aiBallsFaced)||Number(as.balls)||0;
  return {
   title:"Blind Cricket match",teamA:pName,teamB:"Computer",
   date:new Date().toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}),
   format:matchSetupState.format+", "+matchSetupState.overs+" overs",
   toss:tossTextFromMatch(match),result:resultText(match),potm:match.potmName||"",
   innings:[
-   {team:pName,runs:match.playerTotal||0,wickets:ps.runs===match.playerTotal?(ps.wickets||0):0,balls:ps.runs===match.playerTotal?(ps.balls||0):0,extras:null,
-    batters:[{name:pName,cat:player.blindCategory||"",role:player.role||"",runs:match.playerBatRuns||0,balls:match.playerBallsFaced||0,fours:match.playerBatFours||0,sixes:match.playerBatSixes||0,out:false}],bowlers:[]},
-   {team:"Computer",runs:match.aiTotal||0,wickets:as.runs===match.aiTotal?(as.wickets||0):0,balls:as.runs===match.aiTotal?(as.balls||0):0,extras:null,
-    batters:[],bowlers:[{name:pName,cat:player.blindCategory||"",role:player.role||"",balls:match.playerBallsBowled||0,runs:match.playerRunsConceded||0,wickets:match.playerBowlWickets||0,noBalls:0,wides:0}]}
+   {team:pName,runs:snap.youRuns,wickets:snap.youWkts,balls:Number(ps.balls)||Number(match.playerBallsFaced)||0,extras:null,
+    batters:[{name:pName,cat:player.blindCategory||"",role:player.role||"",runs:match.playerBatRuns||0,balls:match.playerBallsFaced||0,fours:match.playerBatFours||0,sixes:match.playerBatSixes||0,out:(Number(match.playerWicketsLost)||0)>0}],
+    bowlers:[{name:"Computer",cat:"",role:"",balls:Number(match.playerBallsFaced)||0,runs:Number(match.playerBatRuns)||0,wickets:Number(match.playerWicketsLost)||0,noBalls:0,wides:0}]},
+   {team:"Computer",runs:snap.oppRuns,wickets:snap.oppWkts,balls:aiBalls,extras:Number(match.aiExtras)||null,
+    batters:[{name:"Computer",cat:"",role:"",runs:aiBat,balls:aiBalls,fours:Number(match.aiFours)||0,sixes:Number(match.aiSixes)||0,out:(Number(match.playerBowlWickets)||0)>0}],
+    bowlers:[{name:pName,cat:player.blindCategory||"",role:player.role||"",balls:match.playerBallsBowled||0,runs:match.playerRunsConceded||0,wickets:match.playerBowlWickets||0,noBalls:0,wides:0}]}
   ],
-  note:"This format uses aggregate player stats; a full individual batting and bowling scorecard is recorded in Team matches and ball by ball tournament matches."
+  note:"Player and computer figures are recorded for this quick match; a full individual scorecard is also recorded in Team matches and ball by ball tournament matches."
  };
 }
 function normalExtraSummaryLines(){
@@ -1770,7 +1834,7 @@ function startMatch(){
   id:safeMatchId(),teamId:isTeamMode()?player.teamId:null,careerStatsBefore:captureMatchStats(player),awaitingTossChoice:userWinsToss,tossResult:{call:m.toss||null,coin:t,won:userWinsToss},overs:m.overs,wicketsLimit:wicketsLimit(),innings:1,maxInnings:m.innings==="test"?4:2,
   battingFirst,current:battingFirst,opponentTeam,
   sides:{player:newInningsState(),ai:newInningsState()},
-  playerTotal:0,aiTotal:0,testBallsUsed:0,testInnings:[],awaitingFollowOn:false,
+  playerTotal:0,aiTotal:0,playerTotalWkts:0,aiTotalWkts:0,playerWicketsLost:0,aiBallsFaced:0,aiBatRuns:0,aiFours:0,aiSixes:0,aiExtras:0,testBallsUsed:0,testInnings:[],awaitingFollowOn:false,
   target:null,text:userWinsToss?"You won the toss. Choose to bat or bowl first.":"Match started"+(opponentTeam?" against "+opponentLabel(opponentTeam):"")+". "+(battingFirst==="player"?"You are batting.":"You are bowling."),
   done:false,win:null,log:[],onStrikeNote:"",
   playerBatRuns:0,playerBatFours:0,playerBatSixes:0,playerBallsFaced:0,
@@ -1854,10 +1918,16 @@ function doPlayerShot(shotKey){
  match.playerBallsFaced++;
  if(res.out){
   inn.wickets++;
+  match.playerWicketsLost=(Number(match.playerWicketsLost)||0)+1;
   const batterName=currentTeamBatter()?.name||"";
   if(isTeamMode(matchSetupState.mode)){recordTeamBattingBall(0,0,battingIndex,true);recordComputerBowlingBall(0,0,true);teamWicket();}
-  let how=dismissalType();match.text="OUT! "+how+". "+(batterName?batterName+" is out. ":"")+"Wicket falls."+(match.onStrikeNote?" "+match.onStrikeNote:"");
-  const outText=match.text;const outStarted=playClip("out",how,()=>{if(!match?.done)announce(outText,true)});if(!outStarted)announce(outText,true);
+  let how=dismissalType();
+  match.text=commentaryLine("out",{how})+(batterName?" "+batterName+" is out.":"")+(match.onStrikeNote?" "+match.onStrikeNote:"");
+  const outText=match.text;
+  let outSaid=false;
+  const sayOut=()=>{if(outSaid)return;outSaid=true;if(!match?.done)announce(outText+" "+scoreNow(),true)};
+  const outStarted=playClip("out",how,sayOut);
+  if(!outStarted)sayOut();
   pushLog(how+". Wicket "+inn.wickets+"/"+wicketsLimit());
  }else{
   const batterName=currentTeamBatter()?.name||"";
@@ -1869,15 +1939,18 @@ function doPlayerShot(shotKey){
   if(isTeamMode(matchSetupState.mode)){recordTeamBattingBall(res.r,runs,battingIndex);recordComputerBowlingBall(res.r,runs,false)}
   if(res.four){inn.fours++;match.playerBatFours++}
   if(res.six){inn.sixes++;match.playerBatSixes++}
-  match.text=(batterName?batterName+" ("+batterCategory+"): ":"")+(res.six?"SIX! ":res.four?"FOUR! ":"")+(runs>0?runs+" run"+(runs===1?"":"s")+" scored"+(runs!==res.r?" (B1 double runs)":"")+".":"Dot ball. No run.");
+  const base=commentaryLine(res.six?"6":res.four?"4":String(res.r),{runs});
+  match.text=(batterName?batterName+" ("+batterCategory+"): ":"")+withB1Note(base,runs!==res.r,runs);
   // Commentary names the physical shot (six/four); B1 bonus changes the score, not shot audio.
-  // If commentary cannot play, announce only the physical shot; B1 bonus is score-only.
-  const physical=res.r===0?"0 run":res.r+" run"+(res.r===1?"":"s");
-  const reportRuns=()=>{if(!match?.done)announce(physical,true)};
+  // The live region always gets the outcome and the new score, even when a clip plays.
+  const physical=res.r===0?"0 runs":res.r+" run"+(res.r===1?"":"s");
+  const liveLine=physical+(runs!==res.r?" (B1 double, "+runs+" runs)":"")+". "+scoreNow();
+  let ballSaid=false;
+  const reportRuns=()=>{if(ballSaid)return;ballSaid=true;if(!match?.done)announce(liveLine,true)};
   const live=document.getElementById("live-urgent");if(live)live.textContent="";
   playImpact();
   const clipStarted=playClip(res.six?"6":res.four?"4":String(res.r),null,reportRuns);
-  if(!clipStarted)reportRuns();
+  reportRuns();
   pushLog(match.text);
   rotateStrikeIfNeeded(res.r);
  }
@@ -1902,20 +1975,28 @@ function doPlayerBowl(deliveryKey){
  if(isTeamMode(matchSetupState.mode)&&match.teamBowling)match.teamBowling.freeHitPending=false;
  if(illegal){
   inn.balls--;if(isTest())match.testBallsUsed--;
-  const why=res.wd?"Wide":res.nbReason==="fulltoss"?"No ball, full toss without a bounce":res.nbReason==="high-b1"?"No ball, high bounce above the red line to a B1 batter":"No ball";
-  match.text=why+"! One extra run; the ball is bowled again.";inn.runs+=1;match.playerRunsConceded+=1;
+  const reason=res.wd?"wide":res.nbReason==="fulltoss"?"full toss without a bounce":res.nbReason==="high-b1"?"high bounce above the red line to a B1 batter":"illegal delivery";
+  match.text=res.wd?commentaryLine("wide"):commentaryLine("noball",{reason});
+  inn.runs+=1;match.playerRunsConceded+=1;match.aiExtras=(Number(match.aiExtras)||0)+1;
   if(res.nb)playClip("noball");
   match.bowlWicketStreak=0;
+  announce(match.text+" "+scoreNow(),true);
  }else if(res.wkt){
+  match.aiBallsFaced=(Number(match.aiBallsFaced)||0)+1;
   inn.wickets++;match.playerBowlWickets++;match.bowlWicketStreak++;
-  let how=dismissalType();match.text="OUT! "+how+". You've taken a wicket.";playClip("out",how);announce(match.text,true);pushLog(how+". AI wicket "+inn.wickets+"/"+wicketsLimit());
+  let how=dismissalType();
+  match.text=commentaryLine("bowlWkt",{how});
+  playClip("out",how);announce(match.text+" "+scoreNow(),true);pushLog(how+". AI wicket "+inn.wickets+"/"+wicketsLimit());
   if(match.bowlWicketStreak>=3){player.hatTricks++;match.bowlWicketStreak=0;match.text+=" HAT-TRICK!";announce("Hat-trick!",true)}
  }else{
+  match.aiBallsFaced=(Number(match.aiBallsFaced)||0)+1;
+  match.aiBatRuns=(Number(match.aiBatRuns)||0)+res.r;
   inn.runs+=res.r;match.playerRunsConceded+=res.r;
-  if(res.r===4)inn.fours++;if(res.r===6)inn.sixes++;
-  match.text=res.r===6?"SIX conceded.":res.r===4?"FOUR conceded.":res.r>0?(res.r+" run"+(res.r===1?"":"s")+" conceded."):"Dot ball. Excellent bowling.";
+  if(res.r===4){inn.fours++;match.aiFours=(Number(match.aiFours)||0)+1}
+  if(res.r===6){inn.sixes++;match.aiSixes=(Number(match.aiSixes)||0)+1}
+  match.text=commentaryLine("bowl"+String(res.r),{runs:res.r});
   playClip(res.r===6?"6":res.r===4?"4":String(res.r));
-  announce(match.text,true);
+  announce(match.text+" "+scoreNow(),true);
   match.bowlWicketStreak=0;
  }
  speak(match.text);
@@ -1942,7 +2023,7 @@ function endInnings(reason){
  let allOut=inn.wickets>=wicketsLimit();
  if(isTeamMode(matchSetupState.mode))captureTeamInnings(side,inn);
  if(side==="player"&&allOut&&inn.runs===0)player.duckWickets++;
- if(side==="player"){match.playerTotal+=inn.runs;if(!match.superOver){if(match.friendChallengeId)match.friendBatRuns=inn.runs;if(match.dailyEligible)match.dailyBatRuns=inn.runs}}else match.aiTotal+=inn.runs;
+ if(side==="player"){match.playerTotal+=inn.runs;match.playerTotalWkts=(Number(match.playerTotalWkts)||0)+inn.wickets;if(!match.superOver){if(match.friendChallengeId)match.friendBatRuns=inn.runs;if(match.dailyEligible)match.dailyBatRuns=inn.runs}}else{match.aiTotal+=inn.runs;match.aiTotalWkts=(Number(match.aiTotalWkts)||0)+inn.wickets}
  if((match.innings===1&&match.maxInnings===2)||(match.superOver&&match.innings===3)){
   match.target=inn.runs+1;
   match.current=oppositeSide(side);
@@ -1956,7 +2037,7 @@ function endInnings(reason){
   return;
  }
  if(match.playerTotal===match.aiTotal&&!match.superOver){
-  match.regularScores={player:match.playerTotal,ai:match.aiTotal};match.playerTotal=0;match.aiTotal=0;
+  match.regularScores={player:match.playerTotal,ai:match.aiTotal,playerWkts:Number(match.playerTotalWkts)||0,aiWkts:Number(match.aiTotalWkts)||0};match.playerTotal=0;match.aiTotal=0;match.playerTotalWkts=0;match.aiTotalWkts=0;
   resetTeamBatters();match.superOver=true;match.superFirst="player";match.innings=3;match.maxInnings=4;match.current="player";match.sides.player=newInningsState();match.sides.ai=newInningsState();match.target=null;
   match.text="Scores tied. Super Over: one over each, batting first. Highest runs wins. A second tie remains a draw.";
   announce(match.text,true);saveMatchCheckpoint(false,true);render();return;
@@ -2045,6 +2126,49 @@ function awardWinItem(){
  const id=pool[Math.floor(Math.random()*pool.length)],item=SHOP.find(i=>i.id===id);
  player.inventory[id]={dur:item.dur};return item;
 }
+function matchTeamWickets(side){
+ if(!match)return 0;
+ const t=side==="player"?match.playerTotalWkts:match.aiTotalWkts;
+ if(typeof t==="number")return t;
+ const st=match.sides&&match.sides[side];
+ return st&&typeof st.wickets==="number"?st.wickets:0;
+}
+function matchScoreSnapshot(){
+ if(!match)return {youName:"You",oppName:"Computer",youRuns:0,youWkts:0,oppRuns:0,oppWkts:0,scoreLine:"",marginText:""};
+ const team=isTeamMode(matchSetupState.mode);
+ const youName=team?(player.teamName||"Your Team"):(player.name||"You");
+ const oppName=team?(match.opponentTeam?opponentLabel(match.opponentTeam):"Opponent"):"Computer";
+ const youRuns=Number(match.playerTotal)||0,oppRuns=Number(match.aiTotal)||0;
+ const youWkts=matchTeamWickets("player"),oppWkts=matchTeamWickets("ai");
+ const test=isTest();
+ let scoreLine="";
+ if(test)scoreLine=youName+" "+youRuns+" · "+oppName+" "+oppRuns;
+ else{
+  scoreLine=youName+" "+youRuns+"/"+youWkts+" · "+oppName+" "+oppRuns+"/"+oppWkts;
+  if(match.superOver&&match.regularScores)scoreLine="Scores tied at "+match.regularScores.player+". Super Over: "+scoreLine;
+ }
+ let marginText="";
+ const result=match.result||(match.done?(match.win?"WIN":"LOSS"):"");
+ if(result==="DRAW")marginText=(match.superOver?"Match drawn after the Super Over.":"Match tied.");
+ else if(result==="WIN"||result==="LOSS"){
+  const win=result==="WIN";
+  if(test){
+   const d=Math.abs(youRuns-oppRuns);
+   marginText=win?("You won by "+d+" run"+(d===1?"":"s")+"."):(oppName+" won by "+d+" run"+(d===1?"":"s")+".");
+  }else{
+   const batFirst=match.superOver?(match.superFirst||"player"):(match.battingFirst||"player");
+   const wktsLimit=Number(match.wicketsLimit)||wicketsLimit()||10;
+   if(win){
+    if(batFirst==="player"){const d=Math.max(0,youRuns-oppRuns);marginText="You won by "+d+" run"+(d===1?"":"s")+".";}
+    else {const w=Math.max(0,wktsLimit-youWkts);marginText=w>0?("You won by "+w+" wicket"+(w===1?"":"s")+"."):"You won the chase.";}
+   }else{
+    if(batFirst==="player"){const w=Math.max(0,wktsLimit-oppWkts);marginText=w>0?(oppName+" won by "+w+" wicket"+(w===1?"":"s")+"."):(oppName+" won the chase.");}
+    else {const d=Math.max(0,oppRuns-youRuns);marginText=oppName+" won by "+d+" run"+(d===1?"":"s")+".";}
+   }
+  }
+ }
+ return {youName,oppName,youRuns,youWkts,oppRuns,oppWkts,scoreLine,marginText};
+}
 function finishMatch(reason){
  if(!match||match.done)return;
  if(retireRecordedMatch())return;
@@ -2059,6 +2183,7 @@ function finishMatch(reason){
   match.result=draw?"DRAW":win?"WIN":"LOSS";
  }else{draw=match.playerTotal===match.aiTotal;win=!draw&&match.playerTotal>match.aiTotal;match.result=draw?"DRAW":win?"WIN":"LOSS"}
  match.win=win;
+ const scoreSnapshot=matchScoreSnapshot();match.scoreLine=scoreSnapshot.scoreLine;match.resultLine=scoreSnapshot.marginText;
  let lvl=levelData(player.level);
  ensureRewardFields();
  let coinBonus=win?winCoinBonus():0;
@@ -2103,7 +2228,7 @@ function finishMatch(reason){
  let potm=isTeamMode(matchSetupState.mode)?!!awardTeamPotm():(win&&(pRuns>=50||pWkts>=3));
  if(!isTeamMode(matchSetupState.mode)&&potm)player.playerOfMatch++;
  if(isTeamMode(matchSetupState.mode))commitTeamRecords();
- if(isTeamMode(matchSetupState.mode))perfRecordTeamMatch();
+ if(isTeamMode(matchSetupState.mode))perfRecordTeamMatch();else perfRecordSoloMatch();
  const matchSalary=perMatchSalary();player.balance+=reward+matchSalary;
  const dailyBonus=match.dailyEligible&&match.dailyDay===gameDay()&&player.dailyChallengeDay!==match.dailyDay&&(match.dailyBatRuns??pRuns)>=dailyTarget(match.dailyDay)?150:0;
  if(dailyBonus){player.dailyChallengeDay=match.dailyDay;player.dailyChallengesWon=(player.dailyChallengesWon||0)+1;player.balance+=dailyBonus}
@@ -2139,7 +2264,7 @@ function finishMatch(reason){
  matchSaveQueue.then(()=>pushCloud()).catch(x=>console.error("post-match save",x));
 
  const wornOut=wearEquipment();
- match.rewardBreakdown={reward,winBase:win?lvl.win:0,coinBonus,streakBonus,streak:newStreak,bestStreak:player.bestWinStreak,streakXp,xpGain,matchSalary,dailyBonus,bonusItem,newBalance:player.balance,balanceBefore:beforeMatch.balance,newAchievements,leveledUp,salaryPaid,pRuns,pWkts,potm,wornOut,tournamentReward:tourReward};
+ match.rewardBreakdown={reward,winBase:win?lvl.win:0,coinBonus,streakBonus,streak:newStreak,bestStreak:player.bestWinStreak,streakXp,xpGain,matchSalary,dailyBonus,bonusItem,newBalance:player.balance,balanceBefore:beforeMatch.balance,newAchievements,leveledUp,salaryPaid,pRuns,pWkts,potm,wornOut,tournamentReward:tourReward,score:scoreSnapshot};
  if(match.friendChallengeId){match.friendSubmissionScore=match.friendBatRuns??pRuns;recordFriendScore(match.friendChallengeId,match.friendSubmissionScore)}
  if(!draw)resultAfterFinalClip(win);
  if(leveledUp){setTimeout(()=>{levelUpBeep();announce("Level up! You are now "+leveledUp.title+". Bonus "+money(leveledUp.unlockBonus)+" added. New unlocks: "+leveledUp.unlocks.join(", ")+".",true)},600)}
@@ -3049,7 +3174,8 @@ function quitMatch(){
  recordDashboardMatch();attachMatchDeltas(beforeStats);markMatchRecorded();if(player.history.length>200)player.history=player.history.slice(-200);
  saveMatchCheckpoint(true);
  matchSaveQueue.then(()=>pushCloud()).catch(x=>console.error("post-match save",x));
- match.rewardBreakdown={reward:0,xpGain:0,newBalance:player.balance,newAchievements:[],leveledUp:null,salaryPaid:0,pRuns,pWkts,potm:false};
+ const quitScore=matchScoreSnapshot();match.resultLine="You quit the match.";match.scoreLine=quitScore.scoreLine;
+ match.rewardBreakdown={reward:0,xpGain:0,newBalance:player.balance,newAchievements:[],leveledUp:null,salaryPaid:0,pRuns,pWkts,potm:false,score:quitScore};
  announce("You quit the match. No reward earned."+(quitTourEnd&&quitTourEnd.text?" "+quitTourEnd.text:""),true);
  render();
 }
@@ -3058,7 +3184,7 @@ function resultPopup(){
  let r=match.rewardBreakdown||{};
  return '<div class="modal-back" role="dialog" aria-modal="true" aria-label="Match result"><div class="modal">'
  +(match.result==="DRAW"?'<h1>Match Drawn</h1><p>Scores tied after the Super Over or Test time ran out. Neither team won.</p>':match.win?'<h1>🎉 CONGRATULATIONS! 🎉</h1><p>You won the match!</p>':player.history.at(-1)?.result==="QUIT"?'<h1>Match Quit</h1><p>You quit this match. No reward.</p>':'<h1>Match Complete</h1><p>You lost the match.</p>')
- +'<p>'+(isTeamMode(matchSetupState.mode)?'Team total runs: ':'Runs: ')+'<b>'+r.pRuns+'</b> · '+(isTeamMode(matchSetupState.mode)?'Team bowling wickets: ':'Wickets: ')+'<b>'+r.pWkts+'</b></p>'
+ +(()=>{const sn=(r&&r.score)||matchScoreSnapshot();return (sn.scoreLine?'<p>'+e(sn.scoreLine)+'</p>':'')+(sn.marginText?'<p>'+e(sn.marginText)+'</p>':'')+'<p>Your figures: <b>'+(Number(r.pRuns)||0)+'</b> runs scored · <b>'+(Number(r.pWkts)||0)+'</b> wickets taken</p>'})()
  +(r.reward!==undefined?matchRewardHtml({won:!!match.win,simulated:false,money:r.reward,xp:r.xpGain,base:r.winBase,coin:r.coinBonus,streakBonus:r.streakBonus,streak:r.streak}):'')
  +'<p>Match Reward: <b>'+money(r.reward)+'</b>'+(match.win&&r.winBase!==undefined?' (win '+money(r.winBase||0)+', win bonus '+money(r.coinBonus||0)+(r.streakBonus?', streak bonus '+money(r.streakBonus):'')+')':'')+'</p><p>Format salary: <b>'+money(r.matchSalary||0)+'</b></p>'
  +'<p>XP Earned: <b>'+r.xpGain+' XP</b></p>'
@@ -4101,7 +4227,7 @@ function cupStepLeague(){
  const quickHtml=quick.length?'<details><summary style="padding:12px 6px;font-size:18px;cursor:pointer"><b>Quick 3-match tournaments ('+quick.length+')</b></summary>'+quick.map(t=>'<div class="card"><b>'+e(t.name)+'</b><p class="muted">Prize '+money(t.prize)+'</p><button type="button" class="secondary" data-enter="'+e(t.id)+'">Enter '+e(t.name)+'</button></div>').join('')+'</details>':'';
  return details("intl","International",tree.intl.length,listHtml(tree.intl))
  +details("indian","Indian League",indianTotal,yearBlocks)
- +quickHtml
+ +(typeof SIMPLE_UI!=="undefined"&&SIMPLE_UI?"":quickHtml)
  +'<p><button type="button" class="secondary" style="width:100%;min-height:52px" data-p="home">Home</button></p>';
 }
 function cupStepTeam(entry,team){
@@ -4200,7 +4326,7 @@ function cupFixtureRow(c,f){
  return '<div class="card" style="padding:10px;margin:6px 0"><b>Match '+f.no+': '+e(f.a)+' vs '+e(f.b)+'</b>'+(mine?' <span class="badge">Your match</span>':'')
   +'<p>'+res+'</p>'
   +(r&&r.userReward&&r.userReward.won?'<p><b>You won: +'+money(r.userReward.money)+' and +'+r.userReward.xp+' XP'+(r.userReward.simulated?' (simulated match: half reward)':'')+'.</b></p>':'')
-  +(r?'<div class="row"><button type="button" class="secondary" data-cup-sc="'+f.no+'">Download scorecard</button></div>':'<div class="row"><button type="button" class="secondary" data-cup-sim="'+f.no+'">Simulate this match</button>'+(mine?'<button type="button" data-cup-bbl="'+f.no+'">Play ball by ball</button>':'')+'</div>')+'</div>';
+  +(r?'<div class="row"><button type="button" class="secondary" data-cup-sc="'+f.no+'" aria-label="Download scorecard for match '+f.no+': '+e(f.a)+' versus '+e(f.b)+'">Download scorecard</button></div>':'<div class="row"><button type="button" class="secondary" data-cup-sim="'+f.no+'" aria-label="Simulate match '+f.no+': '+e(f.a)+' versus '+e(f.b)+'">Simulate this match</button>'+(mine?'<button type="button" data-cup-bbl="'+f.no+'" aria-label="Play match '+f.no+' ball by ball: '+e(f.a)+' versus '+e(f.b)+'">Play ball by ball</button>':'')+'</div>')+'</div>';
 }
 function cupFixturesHtml(c){
  const stages=[];
@@ -4275,6 +4401,14 @@ function tourOfflineBlock(){
 /* ==================================================================
    44. BALL BY BALL MATCH: TOSS, CHOOSERS, BOWLER QUOTAS
    ================================================================== */
+function bblLine(kind,vars){
+ if(typeof commentaryLine==="function")return commentaryLine(kind,vars);
+ return kind==="out"?"OUT! "+((vars&&vars.how)||"Out")+".":kind==="wide"?"Wide! One extra run; the ball is bowled again.":kind==="noball"?"No ball, "+((vars&&vars.reason)||"illegal delivery")+"! One extra run; the ball is bowled again.":kind==="bowlWkt"?"OUT! "+((vars&&vars.how)||"Out")+". You've taken a wicket.":kind==="bowl4"?"FOUR conceded.":kind==="bowl6"?"SIX conceded.":kind==="bowl0"?"Dot ball. Excellent bowling.":"1 run conceded.";
+}
+function bblB1(line,b1,runs){
+ if(typeof withB1Note==="function")return withB1Note(line,b1,runs);
+ return String(line||"").replace(/[.!]+$/,"")+(b1?" (B1 double runs, "+runs+" runs)":"")+".";
+}
 function bblLog(s,text){
  s.log=Array.isArray(s.log)?s.log:[];
  s.log.unshift(text);
@@ -4563,7 +4697,7 @@ function bblShot(shotKey){
  if(res.out){
   out=true;s.score.wickets++;s.out.push(s.striker);
   const how=dismissalType();
-  s.text="OUT! "+how+". "+bat.name+" is out for "+s.batRuns[s.striker]+". Score "+s.score.runs+"/"+s.score.wickets+".";
+  s.text=bblLine("out",{how})+" "+bat.name+" is out for "+s.batRuns[s.striker]+". Score "+s.score.runs+"/"+s.score.wickets+".";
   s.striker=null;
   bblLog(s,how+". Wicket "+s.score.wickets+"/10, "+bat.name+" out");
   playClip("out",how);speak(s.text);
@@ -4572,7 +4706,8 @@ function bblShot(shotKey){
   if(bat.cat==="B1"&&runs>0)runs*=2;
   s.score.runs+=runs;s.batRuns[s.striker]=(s.batRuns[s.striker]||0)+runs;
   if(res.four)s.score.fours++;if(res.six)s.score.sixes++;
-  s.text=(res.six?"SIX! ":res.four?"FOUR! ":"")+(runs>0?(runs+" run"+(runs===1?"":"s")+" scored"+(runs!==res.r?" (B1 double runs)":"")+"."):"Dot ball. No run.")+" "+bat.name+" "+s.batRuns[s.striker]+" ("+s.batBalls[s.striker]+"b). Score "+s.score.runs+"/"+s.score.wickets+".";
+  const base=bblLine(res.six?"6":res.four?"4":String(res.r),{runs:res.r});
+  s.text=bblB1(base,runs!==res.r,runs)+" "+bat.name+" "+s.batRuns[s.striker]+" ("+s.batBalls[s.striker]+"b). Score "+s.score.runs+"/"+s.score.wickets+".";
   if([1,3,5].includes(res.r)&&s.nonStriker!=null){const t=s.striker;s.striker=s.nonStriker;s.nonStriker=t;}
   bblLog(s,(res.six?"six":res.four?"four":runs+" runs")+", "+bat.name+" — "+s.score.runs+"/"+s.score.wickets);
   playImpact();
@@ -4593,7 +4728,8 @@ function bblDeliver(deliveryKey){
   if(res.nb)s.bowlerNoBalls[s.bowlerIdx]=(s.bowlerNoBalls[s.bowlerIdx]||0)+1;
   if(res.wd)s.bowlerWides[s.bowlerIdx]=(s.bowlerWides[s.bowlerIdx]||0)+1;
   const why=res.wd?"Wide":res.nbReason==="fulltoss"?"No ball, full toss without a bounce":res.nbReason==="high-b1"?"No ball, high bounce above the red line to a B1 batter":"No ball";
-  s.text=why+"! One extra run; the ball is bowled again. Score "+s.score.runs+"/"+s.score.wickets+".";
+  const reason=res.wd?"wide":res.nbReason==="fulltoss"?"full toss without a bounce":res.nbReason==="high-b1"?"high bounce above the red line to a B1 batter":"illegal delivery";
+  s.text=(res.wd?bblLine("wide"):bblLine("noball",{reason}))+" Score "+s.score.runs+"/"+s.score.wickets+".";
   bblLog(s,why+", 1 extra run");
   if(res.nb)playClip("noball",null,()=>speak(s.text));speak(s.text);
   bblSet(s);render();announce(s.text,true);return;
@@ -4605,7 +4741,7 @@ function bblDeliver(deliveryKey){
   out=true;s.score.wickets++;s.out.push(s.striker);
   s.bowlerWkts[s.bowlerIdx]=(s.bowlerWkts[s.bowlerIdx]||0)+1;
   const how=dismissalType();
-  s.text="OUT! "+how+". "+bw.name+" takes the wicket of "+bat.name+". Score "+s.score.runs+"/"+s.score.wickets+".";
+  s.text=bblLine("bowlWkt",{how})+" "+bw.name+" takes the wicket of "+bat.name+". Score "+s.score.runs+"/"+s.score.wickets+".";
   s.striker=null;
   bblLog(s,how+". Wicket "+s.score.wickets+"/10, "+bat.name+" out");
   playClip("out",how,null,()=>speak(s.text));speak(s.text);
@@ -4615,7 +4751,8 @@ function bblDeliver(deliveryKey){
   s.score.runs+=runs;s.bowlerRuns[s.bowlerIdx]=(s.bowlerRuns[s.bowlerIdx]||0)+runs;
   s.batRuns[s.striker]=(s.batRuns[s.striker]||0)+runs;
   if(res.r===4)s.score.fours++;if(res.r===6)s.score.sixes++;
-  s.text=(res.r===6?"SIX conceded. ":res.r===4?"FOUR conceded. ":(runs>0?runs+" run"+(runs===1?"":"s")+" conceded.":"Dot ball. Excellent bowling."))+" "+bat.name+" "+s.batRuns[s.striker]+" ("+s.batBalls[s.striker]+"b). Score "+s.score.runs+"/"+s.score.wickets+".";
+  const base=bblLine("bowl"+String(res.r),{runs:res.r});
+  s.text=bblB1(base,runs!==res.r,runs)+" "+bat.name+" "+s.batRuns[s.striker]+" ("+s.batBalls[s.striker]+"b). Score "+s.score.runs+"/"+s.score.wickets+".";
   if(res.r%2===1&&s.nonStriker!=null){const t=s.striker;s.striker=s.nonStriker;s.nonStriker=t;}
   bblLog(s,(res.r===6?"six":res.r===4?"four":runs+" runs")+", "+bat.name+" — "+s.score.runs+"/"+s.score.wickets);
   playClip(res.r===6?"6":res.r===4?"4":String(res.r),null,()=>speak(s.text));speak(s.text);
@@ -4662,7 +4799,16 @@ function bblEndInnings(s){
  const winner=tie?null:(myRuns>oppRuns?s.myTeam:s.oppTeam);
  s.result={myRuns,myWkts,myBalls,oppRuns,oppWkts,oppBalls,winner,tie};
  s.step="done";
- s.text=(tie?"Match tied. Both teams scored "+myRuns+".":(winner===s.myTeam?"You won by "+(oppRuns===0||myWkts>=10?Math.max(0,myRuns-oppRuns)+" runs":Math.max(0,10-oppWkts)+" wickets")+".":s.oppTeam+" won by "+(myWkts>=10||oppWkts>=10?Math.max(0,oppRuns-myRuns)+" runs":Math.max(0,10-myWkts)+" wickets")+"."))+" Final score: "+s.myTeam+" "+myRuns+"/"+myWkts+" ("+Math.floor(myBalls/6)+"."+(myBalls%6)+"), "+s.oppTeam+" "+oppRuns+"/"+oppWkts+" ("+Math.floor(oppBalls/6)+"."+(oppBalls%6)+").";
+ let marginText;
+ if(tie)marginText="Match tied. Both teams scored "+myRuns+".";
+ else if(winner===s.myTeam){
+  if(userIsBatting){const w=Math.max(0,10-myWkts);marginText=w>0?("You won by "+w+" wicket"+(w===1?"":"s")+"."):"You won the chase.";}
+  else{const d=Math.max(0,myRuns-oppRuns);marginText="You won by "+d+" run"+(d===1?"":"s")+".";}
+ }else{
+  if(userIsBatting){const d=Math.max(0,oppRuns-myRuns);marginText=s.oppTeam+" won by "+d+" run"+(d===1?"":"s")+".";}
+  else{const w=Math.max(0,10-oppWkts);marginText=w>0?(s.oppTeam+" won by "+w+" wicket"+(w===1?"":"s")+"."):(s.oppTeam+" won the chase.");}
+ }
+ s.text=marginText+" Final score: "+s.myTeam+" "+myRuns+"/"+myWkts+" ("+Math.floor(myBalls/6)+"."+(myBalls%6)+"), "+s.oppTeam+" "+oppRuns+"/"+oppWkts+" ("+Math.floor(oppBalls/6)+"."+(oppBalls%6)+").";
  const c=cupGet();
  const sc=bblScorecard(s);
  s.result.scorecard=sc;
@@ -4683,13 +4829,14 @@ function bblEndInnings(s){
  }
  bblSet(s);render();announce(s.text,true);
  // Match over: play the win or lose sting once the last ball's commentary ends.
- const bblWin=tie||winner===s.myTeam;
- resultAfterFinalClip(bblWin);
+ const bblWin=winner===s.myTeam;
+ if(!tie)resultAfterFinalClip(bblWin);
 }
 function bblQuit(){
  const s=bblGet();
  if(!s)return;
  if(!confirm("Quit this match without a result? The match stays unplayed in the list."))return;
+ stopCommentary();stopResultSound();fadeBgm(0);
  player.bbl=null;saveLocal();
  page="tournaments";msg="";
  render();
@@ -4908,18 +5055,21 @@ function perfTrim(bucket){
  keys.sort((a,b)=>(bucket[a].runs+bucket[a].wickets*20)-(bucket[b].runs+bucket[b].wickets*20));
  keys.slice(0,keys.length-250).forEach(k=>delete bucket[k]);
 }
-function perfAddRow(bucketKey,name,team,cat,dr,db,dw,dc){
+function perfAddRow(bucketKey,name,team,cat,dr,db,dw,dc,fours,sixes,ballsBowled){
  perfInit();
  const b=player.performers[bucketKey];
  if(!b||!name)return;
  const key=String(name);
- const row=b[key]||(b[key]={name:String(name),team:String(team||""),cat:String(cat||""),runs:0,balls:0,wickets:0,runsConceded:0});
+ const row=b[key]||(b[key]={name:String(name),team:String(team||""),cat:String(cat||""),runs:0,balls:0,wickets:0,runsConceded:0,fours:0,sixes:0,ballsBowled:0});
  if(team&&!row.team)row.team=String(team);
  if(cat&&(!row.cat||row.cat==="not assigned"))row.cat=String(cat);
  row.runs+=Math.max(0,Number(dr)||0);
  row.balls+=Math.max(0,Number(db)||0);
  row.wickets+=Math.max(0,Number(dw)||0);
  row.runsConceded+=Math.max(0,Number(dc)||0);
+ row.fours=(Number(row.fours)||0)+Math.max(0,Number(fours)||0);
+ row.sixes=(Number(row.sixes)||0)+Math.max(0,Number(sixes)||0);
+ row.ballsBowled=(Number(row.ballsBowled)||0)+Math.max(0,Number(ballsBowled)||0);
  perfTrim(b);
 }
 function perfRecordScorecard(sc,bucketKeys){
@@ -4928,15 +5078,15 @@ function perfRecordScorecard(sc,bucketKeys){
   const team=inn&&inn.team||"";
   (inn.batters||[]).forEach(b=>{
    if(!b||!b.name||b.dnb)return;
-   const runs=Number(b.runs)||0,balls=Number(b.balls)||0;
+   const runs=Number(b.runs)||0,balls=Number(b.balls)||0,fours=Number(b.fours)||0,sixes=Number(b.sixes)||0;
    if(!runs&&!balls)return;
-   bucketKeys.forEach(k=>perfAddRow(k,b.name,team,b.cat,runs,balls,0,0));
+   bucketKeys.forEach(k=>perfAddRow(k,b.name,team,b.cat,runs,balls,0,0,fours,sixes,0));
   });
   (inn.bowlers||[]).forEach(bw=>{
    if(!bw||!bw.name)return;
    const balls=Number(bw.balls)||0,wk=Number(bw.wickets)||0,rc=Number(bw.runs)||0;
    if(!balls&&!wk&&!rc)return;
-   bucketKeys.forEach(k=>perfAddRow(k,bw.name,team,bw.cat,0,0,wk,rc));
+   bucketKeys.forEach(k=>perfAddRow(k,bw.name,team,bw.cat,0,0,wk,rc,0,0,balls));
   });
  });
 }
@@ -4970,13 +5120,13 @@ function perfRecordTeamRows(keys,batters,bowlers,team){
  batters.forEach((b,i)=>{
   if(!b||!b.name)return;
   const w=(bowlers&&bowlers[i])||{};
-  const runs=Number(b.runs)||0,faced=Number(b.balls)||0;
+  const runs=Number(b.runs)||0,faced=Number(b.balls)||0,fours=Number(b.fours)||0,sixes=Number(b.sixes)||0;
   const bwBalls=Number(w.balls)||0,bwWk=Number(w.wickets)||0,bwRuns=Number(w.runs)||0;
   if(!runs&&!faced&&!bwBalls&&!bwWk&&!bwRuns)return;
   const cat=b.cat&&b.cat!=="not assigned"?b.cat:"";
   keys.forEach(k=>{
-   if(runs||faced)perfAddRow(k,b.name,team,cat,runs,faced,0,0);
-   if(bwBalls||bwWk||bwRuns)perfAddRow(k,b.name,team,cat,0,0,bwWk,bwRuns);
+   if(runs||faced||fours||sixes)perfAddRow(k,b.name,team,cat,runs,faced,0,0,fours,sixes,0);
+   if(bwBalls||bwWk||bwRuns)perfAddRow(k,b.name,team,cat,0,0,bwWk,bwRuns,0,0,bwBalls);
   });
  });
 }
@@ -4994,6 +5144,30 @@ function perfRecordTeamMatch(){
  perfRecordTeamRows(keys,ts.batters,ts.bowlers,player.teamName||"Your Team");
  if(ts.opponent)perfRecordTeamRows(keys,ts.opponent.batters,ts.opponent.bowlers,ts.opponent.name||(match.opponentTeam?opponentLabel(match.opponentTeam):"Opponent"));
 }
+function perfRecordSoloMatch(){
+ if(!match||isTeamMode(matchSetupState.mode))return;
+ if(typeof isTest==="function"&&isTest())return;
+ if(match.result==="QUIT")return;
+ const key="solo:"+String(match.id||"");
+ if(perfKeySeen(key))return;
+ perfMarkSeen(key);
+ const overs=Number(match.overs||matchSetupState.overs)||20;
+ const fmtKey=overs>=40?"ODI":"T20";
+ const keys=[fmtKey];
+ if(isTournamentMode(matchSetupState.mode))keys.push("Tournament");
+ const pName=player.name||"You";
+ const pRuns=Number(match.playerBatRuns)||0,pBalls=Number(match.playerBallsFaced)||0,pFours=Number(match.playerBatFours)||0,pSixes=Number(match.playerBatSixes)||0;
+ const pBowlBalls=Number(match.playerBallsBowled)||0,pWkts=Number(match.playerBowlWickets)||0,pConc=Number(match.playerRunsConceded)||0;
+ const pWktsLost=Number(match.playerWicketsLost)||0;
+ const aiRuns=Number(match.aiBatRuns)||0,aiBalls=Number(match.aiBallsFaced)||0,aiFours=Number(match.aiFours)||0,aiSixes=Number(match.aiSixes)||0;
+ keys.forEach(k=>{
+  if(pRuns||pBalls||pFours||pSixes)perfAddRow(k,pName,"You",player.blindCategory||"",pRuns,pBalls,0,0,pFours,pSixes,0);
+  if(pBowlBalls||pWkts||pConc)perfAddRow(k,pName,"You",player.blindCategory||"",0,0,pWkts,pConc,0,0,pBowlBalls);
+  if(aiRuns||aiBalls||aiFours||aiSixes)perfAddRow(k,"Computer","Computer XI","",aiRuns,aiBalls,0,0,aiFours,aiSixes,0);
+  if(pBalls||pWktsLost||pRuns)perfAddRow(k,"Computer","Computer XI","",0,0,pWktsLost,pRuns,0,0,pBalls);
+ });
+ saveLocal();
+}
 function topPerformersScreen(){
  perfBackfillCup();
  perfInit();
@@ -5002,15 +5176,15 @@ function topPerformersScreen(){
  const rows=Object.values(bucket).filter(r=>!catWant||String(r.cat||"").toUpperCase()===catWant);
  const batters=rows.slice().sort((a,b)=>b.runs-a.runs||a.balls-b.balls||String(a.name).localeCompare(String(b.name))).filter(r=>r.runs>0).slice(0,10);
  const bowlers=rows.slice().sort((a,b)=>b.wickets-a.wickets||a.runsConceded-b.runsConceded||String(a.name).localeCompare(String(b.name))).filter(r=>r.wickets>0).slice(0,10);
- const fmtBtns=[["T20","T20"],["ODI","One Day"],["Tournament","Tournament"]].map(([k,t])=>'<button type="button" class="'+(perfFormat===k?"":"secondary")+'" data-perf-format="'+k+'" aria-pressed="'+(perfFormat===k?"true":"false")+'">'+t+'</button>').join("");
- const catBtns=[["ALL","All"],["B1","B1"],["B2","B2"],["B3","B3"]].map(([k,t])=>'<button type="button" class="'+(perfCat===k?"":"secondary")+'" data-perf-cat="'+k+'" aria-pressed="'+(perfCat===k?"true":"false")+'">'+t+'</button>').join("");
+ const fmtBtns=[["T20","T20"],["ODI","One Day"],["Tournament","Tournament"]].map(([k,t])=>'<button type="button" class="'+(perfFormat===k?"":"secondary")+'" data-perf-format="'+k+'" aria-label="'+t+' format'+(perfFormat===k?" selected":"")+'" aria-pressed="'+(perfFormat===k?"true":"false")+'">'+t+'</button>').join("");
+ const catBtns=[["ALL","All"],["B1","B1"],["B2","B2"],["B3","B3"]].map(([k,t])=>'<button type="button" class="'+(perfCat===k?"":"secondary")+'" data-perf-cat="'+k+'" aria-label="Category '+t+' players'+(perfCat===k?" selected":"")+'" aria-pressed="'+(perfCat===k?"true":"false")+'">'+t+'</button>').join("");
  const list=(title,arr,line)=>'<h2>'+title+'</h2>'+(arr.length?'<ol class="league-table">'+arr.map(r=>'<li>'+e(line(r))+'</li>').join('')+'</ol>':'<p class="muted">No entries yet.</p>');
  return topBar()+'<div class="screen"><h1 id="perfHeading" tabindex="-1">Top Performers</h1>'
  +'<p class="muted">Format</p><div class="row" role="group" aria-label="Format filter">'+fmtBtns+'</div>'
  +'<p class="muted">Category</p><div class="row" role="group" aria-label="Category filter">'+catBtns+'</div>'
- +list("Top run-scorers",batters,r=>r.name+(r.team?" ("+r.team+")":"")+(r.cat?" "+r.cat:"")+": "+r.runs+" run"+(r.runs===1?"":"s")+(r.balls?" in "+r.balls+" balls":""))
- +list("Top wicket-takers",bowlers,r=>r.name+(r.team?" ("+r.team+")":"")+(r.cat?" "+r.cat:"")+": "+r.wickets+" wicket"+(r.wickets===1?"":"s")+(r.runsConceded?" for "+r.runsConceded+" runs":""))
- +(rows.length?'':'<p role="status">No stats yet for this format and category. Play a team match or a tournament to fill this list.</p>')
+ +list("Top run-scorers",batters,r=>{const bits=[];if(Number(r.fours))bits.push(r.fours+" four"+(r.fours===1?"":"s"));if(Number(r.sixes))bits.push(r.sixes+" six"+(r.sixes===1?"":"es"));return r.name+(r.team?" ("+r.team+")":"")+(r.cat?" "+r.cat:"")+": "+r.runs+" run"+(r.runs===1?"":"s")+(r.balls?" in "+r.balls+" balls":"")+(bits.length?" with "+bits.join(" and "):"");})
+ +list("Top wicket-takers",bowlers,r=>r.name+(r.team?" ("+r.team+")":"")+(r.cat?" "+r.cat:"")+": "+r.wickets+" wicket"+(r.wickets===1?"":"s")+(r.runsConceded?" for "+r.runsConceded+" runs":"")+(Number(r.ballsBowled)?" in "+r.ballsBowled+" balls":""))
+ +(rows.length?'':'<p role="status">No stats yet for this format and category. Play a quick match, a team match or a tournament to fill this list.</p>')
  +'<p><button type="button" class="secondary" style="width:100%;min-height:52px" data-p="home">Back to home</button></p></div>';
 }
 function ibplAuctionScreen(){
@@ -5150,7 +5324,7 @@ function saveSimpleSettings(){
  const sndEl=document.getElementById("s_sound"),ttsEl=document.getElementById("s_tts");
  const snd=!!(sndEl&&sndEl.checked);
  const tts=!!(ttsEl&&ttsEl.checked);
- player.settings.commentary=snd;player.settings.sfx=snd;player.settings.tts=tts;
+ player.settings.commentary=snd;player.settings.sfx=snd;player.settings.bgm=snd;player.settings.tts=tts;
  saveLocal();
  msg="Settings saved.";
  announce("Settings saved. Sound "+(snd?"on":"off")+", voice announcement "+(tts?"on":"off")+".",true);
@@ -5168,9 +5342,12 @@ function resultSimplePopup(){
  let r=match.rewardBreakdown||{};
  const quit=player.history.at(-1)?.result==="QUIT";
  const head=match.result==="DRAW"?"Match Drawn":match.win?"You Won!":quit?"Match Quit":"You Lost";
+ const snap=(r&&r.score)||matchScoreSnapshot();
  return '<div class="modal-back" role="dialog" aria-modal="true" aria-label="Match result"><div class="modal">'
  +'<h1>'+head+'</h1>'
- +'<p>Runs <b>'+r.pRuns+'</b> · Wickets <b>'+r.pWkts+'</b></p>'
+ +(snap&&snap.scoreLine?'<p>'+e(snap.scoreLine)+'</p>':'')
+ +(snap&&snap.marginText?'<p>'+e(snap.marginText)+'</p>':'')
+ +'<p class="s-sub">Your figures: <b>'+(Number(r.pRuns)||0)+'</b> runs scored · <b>'+(Number(r.pWkts)||0)+'</b> wickets taken</p>'
  +(r.reward!==undefined?'<p class="s-reward">Reward <b>'+money(r.reward)+'</b> · <b>'+(r.xpGain||0)+' XP</b></p>':'')
  +(r.leveledUp?'<p>Level up: '+e(r.leveledUp.title)+'</p>':'')
  +(r.tournamentReward&&r.tournamentReward.text?'<p role="status"><b>'+e(r.tournamentReward.text)+'</b></p>':'')
@@ -5350,14 +5527,13 @@ function render(){
  const dialog=root.querySelector('[role="dialog"]'),label=dialog?.getAttribute("aria-label")||null,changedPage=lastRenderedPage!==page;
  if(dialog){
   dialog.setAttribute("tabindex","-1");
-  if(label!==lastDialogLabel){dialogReturnFocus=focused;dialog.focus()}
+  if(label!==lastDialogLabel){dialogReturnFocus=focused;const dh=dialog.querySelector("h1")||dialog.querySelector("h2");const dt=dh||dialog;dt.setAttribute("tabindex","-1");dt.focus()}
   else (findFocus(focused)||dialog).focus();
  }else if(lastDialogLabel){const target=findFocus(dialogReturnFocus)||root.querySelector("h1")||document.getElementById("menuBtn");if(target){if(/^H[1-6]$/.test(target.tagName))target.setAttribute("tabindex","-1");target.focus()}dialogReturnFocus=null}
  else {
   const replacement=!changedPage&&findFocus(focused);
   if(replacement){replacement.focus();if(Number.isInteger(selection)&&typeof replacement.setSelectionRange==="function")try{replacement.setSelectionRange(selection,selection)}catch{}}
-  else if(changedPage){const heading=root.querySelector("h1")||root.querySelector("h2")||root.querySelector("main");if(heading){heading.setAttribute("tabindex","-1");heading.focus()}}
-  else if(page==="match"){const fallback=root.querySelector("#matchActions h2")||root.querySelector("h1")||root.querySelector("main");if(fallback){fallback.setAttribute("tabindex","-1");fallback.focus()}}
+  else if(changedPage||focused){const heading=root.querySelector("h1")||root.querySelector("#matchActions h2")||root.querySelector("h2")||root.querySelector("main");if(heading){heading.setAttribute("tabindex","-1");heading.focus()}}
  }
  // A wicket or an over end replaces the controls with a choice. Move focus to that
  // heading so TalkBack and NVDA read the question instead of restarting at the top.
@@ -5759,7 +5935,7 @@ function bind(){
  // tournament: league, team, squad of 11, rules; match list and ball by ball
  document.querySelectorAll("[data-cup-league]").forEach(b=>b.onclick=()=>cupPickLeagueGo(Number(b.dataset.cupLeague)));
  document.querySelectorAll("[data-cup-squadfilter]").forEach(b=>b.onclick=()=>{cupSquadFilter=b.dataset.cupSquadfilter;render();});
- let cupNextBtn=document.getElementById("cupNext");if(cupNextBtn)cupNextBtn.onclick=cupNextStep;
+ let cupNextBtn=document.getElementById("cupNext");if(cupNextBtn&&cupNextBtn.type!=="submit")cupNextBtn.onclick=cupNextStep;
  document.querySelectorAll("[data-cup-team]").forEach(b=>{b.onclick=()=>cupPickTeam(b.dataset.cupTeam)});
  let cupTeamSel=document.getElementById("cupTeamSelect");
  if(cupTeamSel)cupTeamSel.onchange=()=>cupPickTeam(cupTeamSel.value);
@@ -5796,7 +5972,7 @@ function bind(){
  document.querySelectorAll("[data-bbl-shot]").forEach(b=>b.onclick=()=>bblShot(b.dataset.bblShot));
  document.querySelectorAll("[data-bbl-deliv]").forEach(b=>b.onclick=()=>bblDeliver(b.dataset.bblDeliv));
  let bblQ=document.getElementById("bblQuit");if(bblQ)bblQ.onclick=bblQuit;
- let bblFin=document.getElementById("bblFinish");if(bblFin)bblFin.onclick=()=>{player.bbl=null;saveLocal();page="tournaments";msg="";render()};
+ let bblFin=document.getElementById("bblFinish");if(bblFin)bblFin.onclick=()=>{stopCommentary();stopResultSound();fadeBgm(0);player.bbl=null;saveLocal();page="tournaments";msg="";render()};
  let lf=document.getElementById("leagueLineupForm");
  if(lf)lf.onsubmit=ev=>{ev.preventDefault();const d=leagueDraftGet()||{};d.teams=[...lf.querySelectorAll('input[name="leagueTeam"]:checked')].map(x=>x.value);leagueDraftSet(d);leagueStartSeason()};
  let lp=document.getElementById("leaguePlayBtn");if(lp)lp.onclick=leaguePrepareMatch;
@@ -6578,5 +6754,6 @@ startGuest();
 if(typeof navigator!=="undefined"&&"serviceWorker" in navigator){
  window.addEventListener("load",()=>{navigator.serviceWorker.register("./sw.js").catch(()=>{})});
 }
+
 
 </script></body></html>

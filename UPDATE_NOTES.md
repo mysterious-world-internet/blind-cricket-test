@@ -1,3 +1,56 @@
+# Blind Cricket test site update (1 Jan 2027, v13)
+
+Files: `index.html` (guest build, no sign-in, no network calls), `sw.js` (cache VERSION v12 -> v13), `UPDATE_NOTES.md`.
+Commit message: "v13: solo match figures in Top Performers, varied commentary, result fix, accessibility".
+
+## v13 me kya badla
+
+### 1. Solo PLAY ab Top Performers me judta hai
+- Quick PLAY (computer ke saath) ka har match ab player figures record karta hai: aapke aur computer ke
+  runs, balls, 4s, 6s; bowler ke wickets, runs diye aur balls. 5-over match T20 bucket me, 40/50-over match
+  One Day bucket me.
+- Top Performers screen me ab "X runs in Y balls, Z four", aur wicket-taker ke saath balls bhi dikhta hai.
+
+### 2. Commentary me variety
+- Har outcome (dot, 1-6, out, wide, no ball, aapki bowling) ke liye 8-8 alag lines ka pool; line kabhi
+  lagatar repeat nahi hoti. Saare purane sound clip names/paths waise hi hain.
+
+### 3. Result sound pakka
+- Win/lose sound solo aur tournament dono me commentary khatam hone ke baad bhi bajta hai; agar pehle tap
+  par sound block ho jaye to agle tap pe retry hota hai.
+
+### 4. Result screen ke number theek
+- Result ab sahi score dikhata hai: "You 100/3 · Computer 90/5", "You won by 10 runs / 3 wickets"
+  (pehle wickets ki jagah total runs aa raha tha).
+- Tournament margin theek: 100 ka target 101 pe "won by 0 wickets" jaisa galat message band; tie pe galat
+  win sound band.
+
+### 5. Accessibility
+- Screen badalne pe focus main heading pe jata hai.
+- Har shot/delivery ke baad score live region me bolta hai.
+- Fixture buttons ke naam me match number aur dono teams.
+- Result pe personal figures saaf: "Your figures: X runs scored · Y wickets taken".
+
+### 6. Chhote fix
+- Wizard me Next/submit do baar chalne ka guard.
+- Purane "Quick 3-match tournaments" simple UI se hata (wo simple mode se bahar le jate the).
+- Settings me sound off karte hi background music bhi band.
+- Tournament khatam pe audio stop.
+- Reload-resume ab saved overs/mode pakka restore karta hai.
+
+### Limitations
+- Solo match ke figures "Guest Player" naam se judte hain (simple UI me profile screen chhupi hai).
+- Real phone pe audio/TalkBack ka behaviour headless test se check nahi hota; sounds/ folder untouched.
+
+### Tests
+- node --check pass
+- test_v13_features.mjs ALL PASS
+- v13_test_simple_v12.mjs PASS
+- v13_reg_test_v11.mjs ALL PASS · v13_reg_test_cup_v11.mjs fails 0 · v13_reg_test_rewards_v11.mjs ALL PASS
+- v13_reg_loadtest_v11.mjs LOAD OK, flow pass
+
+---
+
 # Blind Cricket test site update (30 Dec 2026, v12)
 
 Files: `index.html` (guest build, no sign-in, no network calls), `sw.js` (cache VERSION v11 -> v12), `manifest.json` (naya) aur 4 PNG icons (root me).
