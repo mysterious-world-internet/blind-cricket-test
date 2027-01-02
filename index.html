@@ -448,7 +448,7 @@ function tournamentUnlocked(t,p){return p.matches>=t.reqMatches&&p.wins>=t.reqWi
 /* ==================================================================
    2. PLAYER DATA STRUCTURE
    ================================================================== */
-const DEFAULT_SETTINGS={tts:true,commentary:true,sfx:true,bgm:true,newSound:true,bgmVolume:.35,commentaryVolume:.8,sfxVolume:.8,commentator:"extra_default",runnerCue:false,gearBonuses:false};
+const DEFAULT_SETTINGS={tts:true,commentary:true,sfx:true,bgm:true,newSound:true,bgmVolume:.35,commentaryVolume:.8,sfxVolume:.8,commentator:"extra_default",runnerCue:false,gearBonuses:false,groundLang:"auto",soundVolumes:{ball:1,impact:1,feet:1,umpire:1,field:1,ground:1,crowd:1,music:1,voice:1}};
 const base={
  uid:"",email:"",name:"Player",photoURL:"",balance:2000,level:1,xp:0,
  matches:0,wins:0,losses:0,runs:0,wickets:0,fours:0,sixes:0,fifties:0,centuries:0,
@@ -810,7 +810,7 @@ function speak(t){
  try{
   speechSynthesis.cancel();
   let u=new SpeechSynthesisUtterance(t);
-  u.volume=player.settings.commentaryVolume??.8;
+  u.volume=Math.max(0,Math.min(1,(Number(player.settings.commentaryVolume)||0.8)*pallyCatVolume("voice")));
   const code=pallyLangCode();
   u.lang=code==="hi"?"hi-IN":"en-IN";
   try{
@@ -907,9 +907,37 @@ function pallyLineLabel(line){
 function pallyLineSuffix(line){
  return pallyLangCode()==="hi"?(" लाइन: "+pallyLineLabel(line)+"।"):(" Line: "+pallyLineLabel(line)+".");
 }
-const pallyAudioState={contexts:0,panMode:"none",fallback:false,calls:{bounce:0,bat:0,wickets:0,crowd:0,line:0,delivery:0},lastLine:"straight",lastPan:0,lastLength:"bounce",lastDeliveryLength:"bounce",musicStarted:0,musicStopped:0,musicPlaying:false,musicTune:"v15",crowdAmbience:0,crowdSwings:0,crowdBoost:0};
+/* v18: Sound levels menu. Each sound category has its own volume (0 to 1) on
+   top of the master SFX volume, so a player can turn crowd down but keep the
+   umpire clear. Defaults are 1, which keeps v17 loudness exactly. */
+const PALLY_SOUND_CATS=["ball","impact","feet","umpire","field","ground","crowd","music","voice"];
+const PALLY_SOUND_LABELS={ball:"Ball",impact:"Impact",feet:"Feet",umpire:"Umpire",field:"Field",ground:"Ground",crowd:"Crowd",music:"Music",voice:"Voice"};
+function pallyCatVolume(cat){
+ try{
+  const sv=player&&player.settings&&player.settings.soundVolumes?player.settings.soundVolumes:null;
+  const n=sv?Number(sv[cat]):1;
+  return Number.isFinite(n)?Math.max(0,Math.min(1,n)):1;
+ }catch(x){return 1}
+}
+function pallyCatLevel(cat){return pallySfxLevel()*pallyCatVolume(cat)}
+function simpleGroundLang(){
+ const g=player&&player.settings?String(player.settings.groundLang||"auto"):"auto";
+ return g==="english"||g==="hindi"?g:"auto";
+}
+/* v18: ground and field sounds follow their own language setting. "auto"
+   follows the commentary language, so a Hindi commentary pack also gives
+   Hindi umpire and fielder calls until the player changes it. */
+function pallyGroundLangCode(){
+ try{
+  const g=player&&player.settings?String(player.settings.groundLang||"auto"):"auto";
+  if(g==="hindi")return "hi";
+  if(g==="english")return "en";
+  return pallyLangCode();
+ }catch(x){return "en"}
+}
+const pallyAudioState={contexts:0,panMode:"none",fallback:false,calls:{bounce:0,bat:0,wickets:0,crowd:0,line:0,delivery:0,feet:0,umpire:0,field:0,ground:0},lastLine:"straight",lastPan:0,lastLength:"bounce",lastDeliveryLength:"bounce",musicStarted:0,musicStopped:0,musicPlaying:false,musicTune:"v15",crowdAmbience:0,crowdSwings:0,crowdBoost:0,lastUmpire:"",lastFielder:""};
 const pallyAudio={ctx:null,unavailable:false,noise:null,noiseCtx:null,crowdNoise:null,crowdNoiseCtx:null};
-function pallyAudioDebug(){return JSON.parse(JSON.stringify(pallyAudioState))}
+function pallyAudioDebug(){const d=JSON.parse(JSON.stringify(pallyAudioState));try{d.ground=JSON.parse(JSON.stringify(pallyGroundState))}catch(x){}return d}
 function pallyAudioCtx(){
  if(pallyAudio.ctx)return pallyAudio.ctx;
  if(actx){pallyAudio.ctx=actx;return actx}
@@ -1035,17 +1063,17 @@ function pallySfxBounce(line,lengthKey,offset,scale){
  const ctx=pallyAudioCtx();if(!ctx)return false;
  try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
  const pan=pallyLinePan(line),lk=pallyBounceLength(lengthKey),p=PALLY_BOUNCE_LENGTHS[lk];
- const t=(ctx.currentTime||0)+0.005+(offset||0)+p.when,lvl=pallySfxLevel()*p.peak*(scale||1);
+ const t=(ctx.currentTime||0)+0.005+(offset||0)+p.when,lvl=pallyCatLevel("ball")*p.peak*(scale||1);
  pallyAudioState.calls.bounce++;pallyAudioState.lastLine=line;pallyAudioState.lastPan=pan;pallyAudioState.lastLength=lk;
  pallyTone(ctx,"sine",p.f0,t,p.dur,lvl,pan,p.f1);
  pallyTone(ctx,"triangle",p.f0*0.5,t,p.dur*0.8,lvl*0.45,pan,p.f1*0.6);
- pallyNoise(ctx,t,p.dur*0.5,p.noisePeak*pallySfxLevel(),pan,"lowpass",p.noise,0.7);
+ pallyNoise(ctx,t,p.dur*0.5,p.noisePeak*pallyCatLevel("ball"),pan,"lowpass",p.noise,0.7);
  // v17: a short surface click at impact makes the pitch contact clearer.
- pallyNoise(ctx,t,0.022,0.10*pallySfxLevel(),pan,"bandpass",Math.max(900,Math.round(p.noise*3.2)),1.0);
+ pallyNoise(ctx,t,0.022,0.10*pallyCatLevel("ball"),pan,"bandpass",Math.max(900,Math.round(p.noise*3.2)),1.0);
  if(p.second){
   pallyTone(ctx,"sine",p.f0*1.15,t+p.second,p.dur*0.7,lvl*0.7,pan,p.f1*1.2);
-  pallyNoise(ctx,t+p.second,p.dur*0.35,p.noisePeak*pallySfxLevel()*0.7,pan,"bandpass",p.noise*1.4,0.8);
-  pallyNoise(ctx,t+p.second,0.018,0.07*pallySfxLevel(),pan,"bandpass",Math.max(900,Math.round(p.noise*3.6)),1.1);
+  pallyNoise(ctx,t+p.second,p.dur*0.35,p.noisePeak*pallyCatLevel("ball")*0.7,pan,"bandpass",p.noise*1.4,0.8);
+  pallyNoise(ctx,t+p.second,0.018,0.07*pallyCatLevel("ball"),pan,"bandpass",Math.max(900,Math.round(p.noise*3.6)),1.1);
  }
  return true;
 }
@@ -1053,7 +1081,7 @@ function pallySfxBat(line,power,offset){
  if(!pallyNewSoundOn())return false;
  const ctx=pallyAudioCtx();if(!ctx)return false;
  try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
- const pan=pallyLinePan(line),t=(ctx.currentTime||0)+0.04+(offset||0),lvl=pallySfxLevel()*0.8*(power||1);
+ const pan=pallyLinePan(line),t=(ctx.currentTime||0)+0.04+(offset||0),lvl=pallyCatLevel("impact")*0.8*(power||1);
  pallyAudioState.calls.bat++;pallyAudioState.lastLine=line;pallyAudioState.lastPan=pan;
  pallyNoise(ctx,t,0.075,0.30*lvl,pan,"bandpass",2300,1.1);
  pallyNoise(ctx,t,0.045,0.16*lvl,pan,"highpass",3800,0.7);
@@ -1067,7 +1095,7 @@ function pallySfxWickets(line,offset){
  if(!pallyNewSoundOn())return false;
  const ctx=pallyAudioCtx();if(!ctx)return false;
  try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
- const pan=pallyLinePan(line),t=(ctx.currentTime||0)+0.04+(offset||0),lvl=pallySfxLevel()*0.8;
+ const pan=pallyLinePan(line),t=(ctx.currentTime||0)+0.04+(offset||0),lvl=pallyCatLevel("impact")*0.8;
  pallyAudioState.calls.wickets++;pallyAudioState.lastLine=line;pallyAudioState.lastPan=pan;
  // v17: wooden stump knock followed by lighter bail clatter.
  pallyNoise(ctx,t,0.13,0.24*lvl,pan,"bandpass",1150,0.9);
@@ -1082,7 +1110,7 @@ function pallySfxCrowd(strength,offset){
  if(!pallyNewSoundOn())return false;
  const ctx=pallyAudioCtx();if(!ctx)return false;
  try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
- const t=(ctx.currentTime||0)+0.03+(offset||0),lvl=pallySfxLevel()*Math.max(0.2,Math.min(1,Number(strength)||0.7));
+ const t=(ctx.currentTime||0)+0.03+(offset||0),lvl=pallyCatLevel("crowd")*Math.max(0.2,Math.min(1,Number(strength)||0.7));
  pallyAudioState.calls.crowd++;
  pallyNoise(ctx,t,1.5,0.15*lvl,0,"bandpass",850,0.55);
  pallyNoise(ctx,t+0.12,1.3,0.08*lvl,0,"bandpass",1500,0.7);
@@ -1093,7 +1121,7 @@ function pallySfxLineCall(line,offset){
  if(!pallyNewSoundOn())return false;
  const ctx=pallyAudioCtx();if(!ctx)return false;
  try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
- const pan=pallyLinePan(line),t=(ctx.currentTime||0)+0.005+(offset||0),lvl=pallySfxLevel()*0.5;
+ const pan=pallyLinePan(line),t=(ctx.currentTime||0)+0.005+(offset||0),lvl=pallyCatLevel("ball")*0.5;
  const notes=line==="leg"?[660,440]:line==="off"?[550,740]:[550,550];
  pallyAudioState.calls.line++;pallyAudioState.lastLine=line;pallyAudioState.lastPan=pan;
  pallyTone(ctx,"sine",notes[0],t,0.07,0.13*lvl,pan);
@@ -1107,7 +1135,7 @@ function pallySfxDelivery(line,lengthKey,offset){
  if(!pallyNewSoundOn())return false;
  const ctx=pallyAudioCtx();if(!ctx)return false;
  try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
- const pan=pallyLinePan(line),lk=pallyBounceLength(lengthKey),off=offset||0,lvl=pallySfxLevel();
+ const pan=pallyLinePan(line),lk=pallyBounceLength(lengthKey),off=offset||0,lvl=pallyCatLevel("ball");
  const t0=(ctx.currentTime||0)+0.005+off;
  pallyAudioState.calls.delivery++;pallyAudioState.lastDeliveryLength=lk;pallyAudioState.lastLine=line;pallyAudioState.lastPan=pan;
  pallyNoise(ctx,t0,0.18,0.10*lvl,pan,"bandpass",700,0.8);
@@ -1138,6 +1166,7 @@ function pallyMatchBallCue(){
   const key=pallyBallCueKey();if(!key||pallyBall.lastCueKey===key)return false;
   if(!pallyAudioCtx())return false;
   pallyBall.lastCueKey=key;
+  try{pallySfxSteps(0,4,0.085,-0.38,0.7)}catch(x){}
   return pallySfxDelivery("straight","bounce",0);
  }catch(x){return false}
 }
@@ -1151,7 +1180,7 @@ function pallyBallSounds(opts){
   // the shot/wicket/line sounds follow. When the batter has played a shot, the
   // ball was already cued on render and the shot never replays it.
   let hitAt=0.04;
-  if(o.fresh){pallySfxDelivery(line,o.length||"bounce",0);hitAt=0.34}
+  if(o.fresh){try{pallySfxSteps(pallyLinePan(line),3,0.075,0,0.6)}catch(x){}pallySfxDelivery(line,o.length||"bounce",0);hitAt=0.34}
   if(o.illegal){pallySfxLineCall(line,hitAt);pallyCrowdSwell(0.12);return true}
   pallySfxLineCall(line,hitAt);
   if(o.out){pallySfxWickets(line,hitAt);pallySfxCrowd(0.45)}
@@ -1177,7 +1206,7 @@ const pallyMusic={playing:false,ctx:null,master:null,timer:null,nodes:[]};
 function pallyMusicGain(){
  const v=player&&player.settings?Number(player.settings.bgmVolume):0.35;
  const raw=Math.max(0,Math.min(1,Number.isFinite(v)?v:0.35));
- return Math.min(0.1,raw*PALLY_MUSIC_SCALE);
+ return Math.min(0.1,raw*PALLY_MUSIC_SCALE*pallyCatVolume("music"));
 }
 function pallyMusicBeat(ctx,master,when,kind){
  try{
@@ -1301,6 +1330,7 @@ function pallySyncMusic(){
   }else if(pallyMusic.playing)pallyStopMusic();
  }catch(x){console.warn("procedural music",x)}
  try{pallySyncCrowd()}catch(x){console.warn("crowd ambience",x)}
+ try{pallySyncGround()}catch(x){console.warn("ground ambience",x)}
 }
 /* v15: a low crowd murmur runs through the whole match. Two band-limited
    brown-noise layers sway slowly, and a boundary or wicket swells them.
@@ -1329,7 +1359,7 @@ function pallyCrowdWanted(){
 }
 function pallyCrowdBaseLevel(){
  const lvl=pallySfxLevel();
- return Math.max(0.015,0.08*lvl);
+ return Math.max(0.015,0.08*lvl*pallyCatVolume("crowd"));
 }
 function pallyCrowdSetTarget(target,seconds){
  const ctx=pallyCrowd.ctx,g=pallyCrowd.master;
@@ -1419,6 +1449,197 @@ function pallySyncCrowd(){
   if(!pallyCrowd.playing)pallyStartCrowd();
   else pallyCrowdSetTarget(pallyCrowdBaseLevel()*0.85,0.8);
  }else if(pallyCrowd.playing)pallyStopCrowd();
+}
+
+
+/* ==================================================================
+   v18: GROUND AND FIELD SOUNDS (code only, no new files)
+   Umpire calls (out, not out, wide, no ball, free hit, third umpire),
+   fielder shouts (howzat, catch it, run, throw, mine, well fielded),
+   bowler run-up footsteps, and a low outfield ground ambience.
+   Every line is spoken by the device voice in the ground language:
+   English (en-IN) or Hindi (hi-IN), or follows the commentary language
+   when the setting is "auto". On-screen text uses the same language.
+   ================================================================== */
+const GROUND_LINES={
+ howzat:{en:"Howzat!",hi:"हाउज़ैट!"},
+ out:{en:"Out!",hi:"आउट!"},
+ notout:{en:"Not out!",hi:"नॉट आउट!"},
+ wide:{en:"Wide ball!",hi:"वाइड बॉल!"},
+ noball:{en:"No ball!",hi:"नो बॉल!"},
+ freehit:{en:"Free hit!",hi:"फ्री हिट!"},
+ four:{en:"Four!",hi:"चौका!"},
+ six:{en:"Six!",hi:"छक्का!"},
+ run:{en:"Run!",hi:"दौड़ो!"},
+ throw:{en:"Throw it in!",hi:"गेंद फेंको!"},
+ mine:{en:"Mine!",hi:"मेरा!"},
+ wellfielded:{en:"Well fielded!",hi:"बढ़िया फील्डिंग!"},
+ catchit:{en:"Catch it!",hi:"कैच!"},
+ outThird:{en:"Third umpire says out!",hi:"तीसरे अंपायर का फैसला: आउट!"},
+ notoutThird:{en:"Third umpire says not out!",hi:"तीसरे अंपायर का फैसला: नॉट आउट!"}
+};
+const GROUND_UMPIRE_KINDS=new Set(["out","notout","wide","noball","freehit","outThird","notoutThird"]);
+const pallyGroundState={lastKind:"",lastText:"",lastLang:"",cues:{},voice:{umpire:0,field:0}};
+function pallyResetGroundState(){
+ pallyGroundState.lastKind="";pallyGroundState.lastText="";pallyGroundState.lastLang="";
+ pallyGroundState.cues={};pallyGroundState.voice={umpire:0,field:0};
+}
+function pallyGroundText(kind,lang){
+ const v=GROUND_LINES[String(kind||"")];
+ if(!v)return "";
+ return lang==="hi"?v.hi:v.en;
+}
+function pallyGroundSay(text,lang,extraVol){
+ try{
+  if(SIM_QUIET)return false;
+  if(!player||!player.settings||!player.settings.tts)return false;
+  if(typeof window==="undefined"||!window.speechSynthesis)return false;
+  if(typeof speechSynthesis==="undefined"||typeof SpeechSynthesisUtterance==="undefined")return false;
+  const catVol=Number.isFinite(Number(extraVol))?Number(extraVol):1;
+  const vol=Math.max(0,Math.min(1,(Number(player.settings.sfxVolume)||0.8)*pallyCatVolume("voice")*catVol));
+  if(vol<=0)return false;
+  speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(text);
+  u.volume=vol;
+  u.lang=lang==="hi"?"hi-IN":"en-IN";
+  try{
+   const voices=speechSynthesis.getVoices?speechSynthesis.getVoices():[];
+   const v=voices.find(x=>String(x.lang||"").toLowerCase().startsWith(lang));
+   if(v)u.voice=v;
+  }catch(x){}
+  speechSynthesis.speak(u);
+  return true;
+ }catch(x){return false}
+}
+function pallySfxSteps(pan,count,interval,offset,scale){
+ if(!pallyNewSoundOn())return false;
+ const ctx=pallyAudioCtx();if(!ctx)return false;
+ try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
+ const lvl=pallyCatLevel("feet")*(scale||1)*0.5;
+ if(lvl<=0)return false;
+ const base=Number(pan)||0,t0=(ctx.currentTime||0)+0.01+(offset||0),step=interval||0.09,n=Math.max(1,Math.min(8,count||4));
+ pallyAudioState.calls.feet=(pallyAudioState.calls.feet||0)+n;
+ for(let i=0;i<n;i++){
+  const t=t0+i*step,p=Math.max(-1,Math.min(1,base+(i%2?0.1:-0.1)));
+  pallyNoise(ctx,t,0.055,0.22*lvl,p,"lowpass",240,0.9);
+  pallyTone(ctx,"sine",i%2?84:96,t,0.06,0.16*lvl,p,52);
+ }
+ return true;
+}
+function pallySfxUmpire(kind,offset){
+ if(!pallyNewSoundOn())return false;
+ const ctx=pallyAudioCtx();if(!ctx)return false;
+ try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
+ const lvl=pallyCatLevel("umpire");
+ if(lvl<=0)return false;
+ const k=String(kind||"out"),t=(ctx.currentTime||0)+0.02+(offset||0);
+ pallyAudioState.calls.umpire=(pallyAudioState.calls.umpire||0)+1;pallyAudioState.lastUmpire=k;
+ if(k==="out"||k==="outThird"){
+  pallyTone(ctx,"triangle",660,t,0.10,0.20*lvl,0.15);
+  pallyTone(ctx,"triangle",880,t+0.09,0.14,0.18*lvl,0.15);
+  pallyNoise(ctx,t,0.06,0.12*lvl,0.15,"bandpass",1200,1.1);
+ }else if(k==="notout"||k==="notoutThird"){
+  pallyTone(ctx,"sine",520,t,0.10,0.16*lvl,0);
+  pallyTone(ctx,"sine",390,t+0.1,0.15,0.15*lvl,0);
+ }else if(k==="wide"){
+  pallyNoise(ctx,t,0.16,0.16*lvl,-0.4,"bandpass",1700,2.0);
+  pallyTone(ctx,"square",740,t,0.12,0.10*lvl,-0.4,700);
+ }else if(k==="noball"){
+  pallyTone(ctx,"square",520,t,0.10,0.12*lvl,-0.3,620);
+  pallyTone(ctx,"square",620,t+0.11,0.12,0.12*lvl,-0.3,520);
+ }else if(k==="freehit"){
+  pallyTone(ctx,"triangle",784,t,0.09,0.16*lvl,0);
+  pallyTone(ctx,"triangle",1046,t+0.09,0.14,0.16*lvl,0);
+ }else{
+  pallyTone(ctx,"sine",600,t,0.09,0.14*lvl,0);
+ }
+ return true;
+}
+function pallySfxFielder(kind,offset){
+ if(!pallyNewSoundOn())return false;
+ const ctx=pallyAudioCtx();if(!ctx)return false;
+ try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
+ const lvl=pallyCatLevel("field");
+ if(lvl<=0)return false;
+ const k=String(kind||"run"),t=(ctx.currentTime||0)+0.02+(offset||0);
+ const pan=k==="four"||k==="throw"?0.45:k==="six"?0:k==="mine"?-0.4:0.15;
+ pallyAudioState.calls.field=(pallyAudioState.calls.field||0)+1;pallyAudioState.lastFielder=k;
+ pallyNoise(ctx,t,0.08,0.14*lvl,pan,"bandpass",1200,2.2);
+ if(k==="four"||k==="six")pallyTone(ctx,"triangle",620,t,0.09,0.12*lvl,pan,880);
+ else if(k==="run"||k==="throw"||k==="mine")pallyTone(ctx,"sine",430,t,0.07,0.10*lvl,pan,520);
+ else pallyNoise(ctx,t+0.05,0.06,0.10*lvl,pan,"bandpass",1900,2.6);
+ return true;
+}
+function pallyGroundEvent(kind,opts){
+ const k=String(kind||"");
+ if(!GROUND_LINES[k])return "";
+ const lang=pallyGroundLangCode(),text=pallyGroundText(k,lang),ump=GROUND_UMPIRE_KINDS.has(k),cat=ump?"umpire":"field";
+ pallyGroundState.lastKind=k;pallyGroundState.lastText=text;pallyGroundState.lastLang=lang;
+ pallyGroundState.cues[k]=(pallyGroundState.cues[k]||0)+1;pallyGroundState.voice[cat]++;
+ try{if(ump)pallySfxUmpire(k);else pallySfxFielder(k)}catch(x){}
+ if(!opts||opts.say!==false)pallyGroundSay(text,lang,pallyCatVolume(cat));
+ try{
+  if(page==="match"&&typeof document!=="undefined"){
+   const el=document.getElementById?document.getElementById("groundCueLine"):null;
+   if(el)el.textContent=text;
+  }
+ }catch(x){}
+ return text;
+}
+/* Low outfield ground ambience (wind and distant ground noise), separate
+   from the crowd murmur. It runs through a live match like the crowd does. */
+const pallyGroundAmb={playing:false,ctx:null,master:null,src:null};
+function pallyGroundWanted(){
+ if(SIM_QUIET)return false;
+ if(!player||!player.settings)return false;
+ if(player.settings.newSound===false)return false;
+ if(!player.settings.sfx)return false;
+ if(typeof auth!=="undefined"&&(!auth.currentUser))return false;
+ if(page==="match")return !!(match&&!match.done);
+ if(page==="bbl"){try{const s=bblGet();return !!(s&&s.step!=="done")}catch(x){return false}}
+ return false;
+}
+function pallyGroundBaseLevel(){
+ return Math.max(0,0.028*pallySfxLevel()*pallyCatVolume("ground"));
+}
+function pallyStartGround(){
+ if(pallyGroundAmb.playing)return false;
+ if(!pallyNewSoundOn())return false;
+ const lvl=pallyGroundBaseLevel();
+ if(lvl<=0)return false;
+ const ctx=pallyAudioCtx();if(!ctx)return false;
+ try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
+ try{
+  const buf=pallyCrowdNoiseBuffer(ctx);if(!buf)return false;
+  const master=ctx.createGain();if(!master)return false;
+  if(master.gain)master.gain.value=lvl;
+  master.connect(ctx.destination);
+  const src=ctx.createBufferSource();src.buffer=buf;src.loop=true;
+  let node=src;
+  if(typeof ctx.createBiquadFilter==="function"){
+   const f=ctx.createBiquadFilter();f.type="lowpass";
+   if(f.frequency){pallyParam(f.frequency,"setValueAtTime",260,ctx.currentTime||0);try{f.frequency.value=260}catch(x){}}
+   node.connect(f);node=f;
+  }
+  node.connect(master);src.start(ctx.currentTime||0);
+  pallyGroundAmb.ctx=ctx;pallyGroundAmb.master=master;pallyGroundAmb.src=src;pallyGroundAmb.playing=true;
+  pallyAudioState.calls.ground=(pallyAudioState.calls.ground||0)+1;
+  return true;
+ }catch(x){try{pallyStopGround()}catch(y){}return false}
+}
+function pallyStopGround(){
+ const was=pallyGroundAmb.playing;
+ pallyGroundAmb.playing=false;
+ if(pallyGroundAmb.src){try{pallyGroundAmb.src.stop()}catch(x){}try{pallyGroundAmb.src.disconnect()}catch(x){}}
+ if(pallyGroundAmb.master){try{pallyGroundAmb.master.disconnect()}catch(x){}}
+ pallyGroundAmb.src=null;pallyGroundAmb.master=null;pallyGroundAmb.ctx=null;
+ return was;
+}
+function pallySyncGround(){
+ if(pallyGroundWanted()){
+  if(!pallyGroundAmb.playing)pallyStartGround();
+  else if(pallyGroundAmb.master&&pallyGroundAmb.master.gain)pallyGroundAmb.master.gain.value=pallyGroundBaseLevel();
+ }else if(pallyGroundAmb.playing)pallyStopGround();
 }
 
 /* ==================================================================
@@ -1694,7 +1915,7 @@ bgmAudio.src=soundUrl(BGM_PATH);bgmAudio.load();
 let bgmFadeTimer=null,bgmPlayPending=false,bgmFadeToken=0;
 function fadeBgm(target,duration=750){
  target=Math.max(0,Math.min(1,Number(target)||0));
- if(target<=0){pallyStopMusic();pallyStopCrowd()}
+ if(target<=0){pallyStopMusic();pallyStopCrowd();pallyStopGround()}
  ++bgmFadeToken;
  if(bgmFadeTimer){clearInterval(bgmFadeTimer);bgmFadeTimer=null}
  const start=bgmAudio.volume,steps=15,delta=(target-start)/steps,token=bgmFadeToken;
@@ -1713,7 +1934,7 @@ function fadeBgm(target,duration=750){
 }
 function pallyBgmFileGain(volume){
  const v=Number.isFinite(Number(volume))?Number(volume):0.35;
- return Math.min(0.083,Math.max(0,v*0.5/3));
+ return Math.min(0.083,Math.max(0,v*0.5/3*pallyCatVolume("music")));
 }
 function syncBgm(){
  if(!BGM_PATH){fadeBgm(0);return} // No unsuitable win/lose track as background.
@@ -2428,12 +2649,13 @@ function startMatch(){
   sides:{player:newInningsState(),ai:newInningsState()},
   playerTotal:0,aiTotal:0,playerTotalWkts:0,aiTotalWkts:0,playerWicketsLost:0,aiBallsFaced:0,aiBatRuns:0,aiFours:0,aiSixes:0,aiExtras:0,testBallsUsed:0,testInnings:[],awaitingFollowOn:false,
   target:null,text:userWinsToss?"You won the toss. Choose to bat or bowl first.":"Match started"+(opponentTeam?" against "+opponentLabel(opponentTeam):"")+". "+(battingFirst==="player"?"You are batting.":"You are bowling."),
-  done:false,win:null,log:[],onStrikeNote:"",
+  done:false,win:null,log:[],onStrikeNote:"",reviews:{player:reviewAllowance(),ai:reviewAllowance()},reviewOffer:null,
   playerBatRuns:0,playerBatFours:0,playerBatSixes:0,playerBallsFaced:0,
   playerBowlWickets:0,playerRunsConceded:0,playerBallsBowled:0,
   bowlWicketStreak:0,allOut:false,dailyDay:gameDay(),dailyEligible:!isTest()&&m.mode==="daily"&&m.overs===3,friendChallengeId:m.mode==="friend"?pendingFriendId:null,
   teamBatting:isTeamMode(m.mode)?{lineup:selectedXI().map((x,i)=>({id:squadId(x,i),name:x.name,cat:x.cat,role:x.role||"Batter"})),striker:0,nonStriker:1,next:2,fallen:[],awaitingBatter:false,partnership:0,partnershipId:0}:null,
  };
+ try{pallyResetGroundState()}catch(x){}
  activeCommentaryPack=pickPackForSetting(player.settings.commentator);
  if(typeof pallyBall!=="undefined")pallyBall.lastCueKey="";
  if(isTeamMode(m.mode))initTeamScore();
@@ -2505,6 +2727,8 @@ function doPlayerShot(shotKey){
  if(ballLocked())return;
  ballLockUntil=Date.now()+BALL_LOCK_MS;
  match.onStrikeNote="";
+ match.reviewOffer=null;
+ let reviewSnap=null;try{if(match.reviews&&match.reviews.player>0)reviewSnap=JSON.stringify(match)}catch(x){}
  let inn=currentInnings();
  let res=playerBats(shotKey);
  const lineKey=typeof pallyLineForShot==="function"?pallyLineForShot(shotKey):"straight";
@@ -2518,13 +2742,16 @@ function doPlayerShot(shotKey){
   const batterName=currentTeamBatter()?.name||"";
   if(isTeamMode(matchSetupState.mode)){recordTeamBattingBall(0,0,battingIndex,true);recordComputerBowlingBall(0,0,true);teamWicket();}
   let how=dismissalType();
-  match.text=commentaryLine("out",{how})+(batterName?(pallyLangCode()==="hi"?" "+batterName+" आउट!":" "+batterName+" is out."):"")+(match.onStrikeNote?" "+match.onStrikeNote:"")+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
+  const canReviewOut=!!(reviewSnap&&match.reviews&&match.reviews.player>0);
+  if(canReviewOut)match.reviewOffer={kind:"out",how,snapshot:reviewSnap,reviewer:"player"};
+  match.text=commentaryLine("out",{how})+(batterName?(pallyLangCode()==="hi"?" "+batterName+" आउट!":" "+batterName+" is out."):"")+(match.onStrikeNote?" "+match.onStrikeNote:"")+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"")+(canReviewOut?(pallyLangCode()==="hi"?" रिव्यू उपलब्ध है।":" Review available."):"");
   const outText=match.text;
   let outSaid=false;
   const sayOut=()=>{if(outSaid)return;outSaid=true;if(!match?.done)announce(outText+" "+scoreNow(),true)};
   const outStarted=playClip("out",how,sayOut);
   if(!outStarted)sayOut();
   pushLog(how+". Wicket "+inn.wickets+"/"+wicketsLimit());
+  try{pallyGroundEvent("out");pallySfxFielder("howzat",0.05)}catch(x){}
  }else{
   const batterName=currentTeamBatter()?.name||"";
   const batterCategory=battingCategory()||"unknown";
@@ -2548,6 +2775,7 @@ function doPlayerShot(shotKey){
   const clipStarted=playClip(res.six?"6":res.four?"4":String(res.r),null,reportRuns);
   reportRuns();
   pushLog(match.text);
+  try{pallyGroundEvent(res.r===0?(Math.random()<0.4?"wellfielded":"mine"):[1,2,3].includes(res.r)?"run":res.r===4?"four":res.r===6?"six":"run")}catch(x){}
   rotateStrikeIfNeeded(res.r);
  }
  if(isTeamMode(matchSetupState.mode)&&match.current==="player"&&inn.balls%6===0&&inn.wickets<wicketsLimit()&&!match.teamBatting?.awaitingBatter){teamOverEnds();match.text+=" "+match.onStrikeNote}
@@ -2560,6 +2788,8 @@ function doPlayerBowl(deliveryKey){
  if(isTeamMode(matchSetupState.mode)&&match.teamBowling?.selected==null){announce("Please select your bowler first.",true);return}
  if(ballLocked())return;
  ballLockUntil=Date.now()+BALL_LOCK_MS;
+ match.reviewOffer=null;
+ let reviewSnap=null;try{if(match.reviews&&match.reviews.player>0)reviewSnap=JSON.stringify(match)}catch(x){}
  let inn=currentInnings();
  const opp=isTeamMode(matchSetupState.mode)?match.teamScore?.opponent:null;
  const strikerCat=opp&&opp.batters&&opp.batters[opp.striker]?(opp.batters[opp.striker].cat||""):"";
@@ -2579,12 +2809,15 @@ function doPlayerBowl(deliveryKey){
   if(res.nb)playClip("noball");
   match.bowlWicketStreak=0;
   announce(match.text+" "+scoreNow(),true);
+  try{pallyGroundEvent(res.wd?"wide":"noball")}catch(x){}
+  if(res.nb){try{const fh=setTimeout(()=>{try{if(match&&!match.done)pallyGroundEvent("freehit")}catch(x){}},1100);if(fh&&typeof fh.unref==="function")fh.unref()}catch(x){}}
  }else if(res.wkt){
   match.aiBallsFaced=(Number(match.aiBallsFaced)||0)+1;
   inn.wickets++;match.playerBowlWickets++;match.bowlWicketStreak++;
   let how=dismissalType();
   match.text=commentaryLine("bowlWkt",{how})+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
   playClip("out",how);announce(match.text+" "+scoreNow(),true);pushLog(how+". AI wicket "+inn.wickets+"/"+wicketsLimit());
+  try{pallyGroundEvent("out");pallySfxFielder("howzat",0.05)}catch(x){}
   if(match.bowlWicketStreak>=3){player.hatTricks++;match.bowlWicketStreak=0;match.text+=" HAT-TRICK!";announce("Hat-trick!",true)}
  }else{
   match.aiBallsFaced=(Number(match.aiBallsFaced)||0)+1;
@@ -2592,10 +2825,14 @@ function doPlayerBowl(deliveryKey){
   inn.runs+=res.r;match.playerRunsConceded+=res.r;
   if(res.r===4){inn.fours++;match.aiFours=(Number(match.aiFours)||0)+1}
   if(res.r===6){inn.sixes++;match.aiSixes=(Number(match.aiSixes)||0)+1}
-  match.text=commentaryLine("bowl"+String(res.r),{runs:res.r})+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
+  const canAppeal=!!(res.r===0&&reviewSnap&&match.reviews&&match.reviews.player>0&&Math.random()<0.16);
+  const appealHow=canAppeal?(Math.random()<0.5?"LBW":"Caught behind"):"";
+  if(canAppeal)match.reviewOffer={kind:"appeal",how:appealHow,snapshot:reviewSnap,reviewer:"player"};
+  match.text=commentaryLine("bowl"+String(res.r),{runs:res.r})+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"")+(canAppeal?(pallyLangCode()==="hi"?" अंपायर ने नॉट आउट दिया। रिव्यू उपलब्ध है।":" Umpire said not out. Review available."):"");
   playClip(res.r===6?"6":res.r===4?"4":String(res.r));
   announce(match.text+" "+scoreNow(),true);
   match.bowlWicketStreak=0;
+  try{pallyGroundEvent(res.r===0?"wellfielded":[1,2,3].includes(res.r)?"run":res.r===4?"four":res.r===6?"six":"run")}catch(x){}
  }
  speak(match.text);
  pushLog(match.text);
@@ -2615,6 +2852,7 @@ function afterBall(){
  if(over){endInnings()}else{saveMatchCheckpoint();render()}
 }
 function endInnings(reason){
+ if(match)match.reviewOffer=null;
  if(isTest()){endTestInnings(reason||"allout");return}
  let side=match.current;
  let inn=match.sides[side];
@@ -2627,6 +2865,7 @@ function endInnings(reason){
   match.current=oppositeSide(side);
   match.innings=match.superOver?4:2;
   match.sides[match.current]=newInningsState();
+  match.reviews={player:reviewAllowance(),ai:reviewAllowance()};match.reviewOffer=null;
   if(isTeamMode(matchSetupState.mode)){if(match.current==="player")resetTeamBatters();else match.teamBowling={selected:null,lastOver:null,over:-1,b1Overs:0,freeHitPending:false}}
   announce("Innings break. Target to win: "+match.target+" runs.",true);
   match.text="Innings break. "+(match.current==="player"?"You need "+match.target+" runs to win.":"Opponent needs "+match.target+" runs to win.");
@@ -2636,7 +2875,7 @@ function endInnings(reason){
  }
  if(match.playerTotal===match.aiTotal&&!match.superOver){
   match.regularScores={player:match.playerTotal,ai:match.aiTotal,playerWkts:Number(match.playerTotalWkts)||0,aiWkts:Number(match.aiTotalWkts)||0};match.playerTotal=0;match.aiTotal=0;match.playerTotalWkts=0;match.aiTotalWkts=0;
-  resetTeamBatters();match.superOver=true;match.superFirst="player";match.innings=3;match.maxInnings=4;match.current="player";match.sides.player=newInningsState();match.sides.ai=newInningsState();match.target=null;
+  resetTeamBatters();match.superOver=true;match.superFirst="player";match.innings=3;match.maxInnings=4;match.current="player";match.sides.player=newInningsState();match.sides.ai=newInningsState();match.target=null;match.reviews={player:reviewAllowance(),ai:reviewAllowance()};match.reviewOffer=null;
   match.text="Scores tied. Super Over: one over each, batting first. Highest runs wins. A second tie remains a draw.";
   announce(match.text,true);saveMatchCheckpoint(false,true);render();return;
  }
@@ -2769,6 +3008,7 @@ function matchScoreSnapshot(){
 }
 function finishMatch(reason){
  if(!match||match.done)return;
+ match.reviewOffer=null;
  if(retireRecordedMatch())return;
  const beforeStats=match.careerStatsBefore||captureMatchStats(player);
  const beforeMatch={balance:player.balance,xp:player.xp,level:player.level,matches:player.matches};
@@ -3668,6 +3908,8 @@ function settingsScreen(){
  +'<label>Commentary volume <input id="cvol" type="range" min="0" max="1" step=".1" value="'+player.settings.commentaryVolume+'"></label>'
  +'<label>SFX volume <input id="svol" type="range" min="0" max="1" step=".1" value="'+player.settings.sfxVolume+'"></label>'
  +'<label>Commentary language<select id="commLang"><optgroup label="By language (random pack)">'+langOptions+'</optgroup><optgroup label="Specific commentator">'+packOptions+'</optgroup></select></label>'
+ +'<label>Ground sounds language<select id="groundLangAdv"><option value="auto"'+(simpleGroundLang()==="auto"?' selected':'')+'>Same as commentary</option><option value="english"'+(simpleGroundLang()==="english"?' selected':'')+'>English</option><option value="hindi"'+(simpleGroundLang()==="hindi"?' selected':'')+'>Hindi</option></select></label>'
+ +'<p><button type="button" class="secondary" data-p="soundLevels">Sound levels (volume for each sound)</button></p>'
  +'<div class="row"><button id="saveSet">Save Settings</button><button class="secondary" id="testTts">Test TTS</button><button class="secondary" id="testCommentary">Test Commentary Play</button></div>'
  +'<p class="muted">Sound library: '+SOUND_TOTAL+' clips across '+Object.keys(MANIFEST).length+' commentary packs.</p>'
  +'<h2>Privacy and data</h2><button class="secondary" data-p="privacy">Read the guest privacy notice</button>'
@@ -3705,7 +3947,101 @@ function teamBattingStatus(inn){
  };
  return '<div class="card"><h2>Batters at the crease</h2>'+batterLine('On strike',t.striker)+batterLine('Non-striker',t.nonStriker)+'<p>Next batter: your choice after a wicket. Wickets: '+inn.wickets+'/10. B1 doubles the runs credited for the shot.</p></div>';
 }
+
+/* ==================================================================
+   v18: REVIEW (DRS style) for the main match
+   Each side gets one review per innings (two in a Test). After an out
+   the Review box appears while the next ball has not been played; after
+   a not-out appeal on a dot ball the box offers the LBW or caught behind
+   review. A review is spent either way. The third umpire overturns an
+   out given 35% of the time and a not-out appeal 50% of the time.
+   Both decisions are plain buttons and fully screen reader labelled.
+   ================================================================== */
+function reviewAllowance(){return isTest()?2:1}
+function reviewsLeft(){
+ if(!match)return 0;
+ if(!match.reviews)match.reviews={player:reviewAllowance(),ai:reviewAllowance()};
+ return Math.max(0,Number(match.reviews.player)||0);
+}
+function reviewOfferActive(){return !!(match&&!match.done&&match.reviewOffer&&reviewsLeft()>0)}
+function reviewOfferDesc(){
+ const o=match&&match.reviewOffer;if(!o)return "";
+ const hi=pallyLangCode()==="hi",how=String(o.how||"");
+ if(o.kind==="out")return hi?("अंपायर का फैसला: आउट ("+how+")। रिव्यू करें?"):("Umpire's decision: OUT ("+how+"). Do you want to review?");
+ return hi?("अंपायर का फैसला: नॉट आउट ("+how+")। रिव्यू करें?"):("Umpire's decision: NOT OUT ("+how+"). Do you want to review?");
+}
+function reviewOfferHtml(){
+ if(!reviewOfferActive())return "";
+ const n=reviewsLeft();
+ return '<div class="card s-review" role="group" aria-label="Review"><h2>Review (DRS)</h2><p>'+e(reviewOfferDesc())+'</p>'
+ +'<button type="button" id="reviewBtn" style="width:100%;min-height:58px;font-size:18px" aria-label="Review the umpire decision, '+n+' review'+(n===1?'':'s')+' left"><b>Review</b> ('+n+' left)</button>'
+ +'<button type="button" class="secondary" id="acceptUmpireBtn" style="width:100%;min-height:48px">Accept decision</button></div>';
+}
+function groundCueLineHtml(){
+ const t=(typeof pallyGroundState!=="undefined"&&pallyGroundState&&pallyGroundState.lastText)||"";
+ return '<p class="s-ground" id="groundCueLine">'+(t?e(t):"")+'</p>';
+}
+function acceptUmpireDecision(){
+ if(!match||match.done||!match.reviewOffer)return;
+ match.reviewOffer=null;
+ saveMatchCheckpoint();render();
+ announce("Umpire decision accepted.",true);
+}
+function useReview(){
+ if(!match||match.done)return;
+ const offer=match.reviewOffer;
+ if(!offer||!match.reviews||reviewsLeft()<=0)return;
+ const before=reviewsLeft();
+ const overturn=Math.random()<(offer.kind==="out"?0.35:0.5);
+ const hi=pallyLangCode()==="hi";
+ if(offer.kind==="out"){
+  if(!overturn){
+   match.reviews.player=Math.max(0,before-1);match.reviewOffer=null;
+   match.text=(hi?"रिव्यू: फैसला वही रहा। आउट।":"Review: decision stands. OUT.")+" "+scoreNow();
+   pallyGroundEvent("outThird");announce(match.text,true);speak(match.text);saveMatchCheckpoint();render();return;
+  }
+  let snap=null;try{snap=JSON.parse(offer.snapshot)}catch(x){snap=null}
+  if(!snap){match.reviewOffer=null;render();return}
+  Object.keys(match).forEach(k=>{if(!(k in snap))delete match[k]});
+  Object.assign(match,snap);
+  match.reviewOffer=null;if(!match.reviews)match.reviews={player:reviewAllowance(),ai:reviewAllowance()};
+  match.reviews.player=Math.max(0,before-1);
+  const inn=currentInnings();
+  inn.balls++;if(isTest())match.testBallsUsed++;
+  match.playerBallsFaced=(Number(match.playerBallsFaced)||0)+1;
+  if(isTeamMode(matchSetupState.mode)&&match.teamBatting){
+   const idx=match.teamBatting.striker;
+   recordTeamBattingBall(0,0,idx,false);recordComputerBowlingBall(0,0,false);
+  }
+  match.text=(hi?"रिव्यू: नॉट आउट! फैसला पलट गया। डॉट बॉल।":"Review: NOT OUT! Decision overturned. Dot ball.")+" "+scoreNow();
+  pallyGroundEvent("notoutThird");announce(match.text,true);speak(match.text);pushLog(match.text);
+  try{if(typeof pallyBall!=="undefined")pallyBall.lastCueKey=""}catch(x){}
+  afterBall();return;
+ }
+ if(!overturn){
+  match.reviews.player=Math.max(0,before-1);match.reviewOffer=null;
+  match.text=(hi?"रिव्यू: फैसला वही रहा। नॉट आउट।":"Review: decision stands. NOT OUT.")+" "+scoreNow();
+  pallyGroundEvent("notoutThird");announce(match.text,true);speak(match.text);saveMatchCheckpoint();render();return;
+ }
+ let snap=null;try{snap=JSON.parse(offer.snapshot)}catch(x){snap=null}
+ if(!snap){match.reviewOffer=null;render();return}
+ Object.keys(match).forEach(k=>{if(!(k in snap))delete match[k]});
+ Object.assign(match,snap);
+ match.reviewOffer=null;if(!match.reviews)match.reviews={player:reviewAllowance(),ai:reviewAllowance()};
+ match.reviews.player=Math.max(0,before-1);
+ let inn=currentInnings();
+ inn.balls++;if(isTest())match.testBallsUsed++;
+ match.aiBallsFaced=(Number(match.aiBallsFaced)||0)+1;
+ inn.wickets++;match.playerBowlWickets=(Number(match.playerBowlWickets)||0)+1;match.bowlWicketStreak=(Number(match.bowlWicketStreak)||0)+1;
+ if(isTeamMode(matchSetupState.mode))recordTeamBowlingBall({wkt:1,r:0});
+ const how=offer.how||"LBW";
+ match.text=(hi?"रिव्यू: आउट! फैसला पलट गया। ":"Review: OUT! Decision overturned. ")+commentaryLine("bowlWkt",{how})+(typeof pallyLineSuffix==="function"?pallyLineSuffix("straight"):"");
+ pallyGroundEvent("outThird");playClip("out",how);announce(match.text+" "+scoreNow(),true);speak(match.text);pushLog(how+". Wicket "+inn.wickets+"/"+wicketsLimit()+" (review)");
+ try{if(typeof pallyBall!=="undefined")pallyBall.lastCueKey=""}catch(x){}
+ afterBall();return;
+}
 function matchScreen(){
+ if(match&&!match.reviews)match.reviews={player:reviewAllowance(),ai:reviewAllowance()};
  if(match.done)return resultPopup();
  if(match.awaitingTossChoice)return tossChoiceScreen();
  let side=match.current,inn=currentInnings();
@@ -3739,7 +4075,7 @@ function matchScreen(){
    +'<button data-ball="wide" aria-keyshortcuts="Alt+6" aria-label="Wide, one extra run">Wide</button>'
    +'</div><p class="muted" id="bowlRuleNote">'+e(BLIND_BOWL_RULE_NOTE)+'</p>';
  }
- return topBar()+'<div class="screen"><h1 id="matchHeading" tabindex="-1">🏏 '+(side==="player"?"You Are Batting":"You Are Bowling")+'</h1><button id="matchBgmToggle" type="button" aria-pressed="'+(player.settings.bgm?'true':'false')+'">Background music '+(player.settings.bgm?'on':'off')+'</button><label>Background music volume (0 to 100 percent)<input id="matchBgmVolume" type="range" min="0" max="1" step=".05" value="'+(player.settings.bgmVolume??.25)+'"></label>'+header+teamStatus+commentary+simPanelHtml()+'<div id="matchActions">'+controls+'</div>'+keyboardHelpPanel()+
+ return topBar()+'<div class="screen"><h1 id="matchHeading" tabindex="-1">🏏 '+(side==="player"?"You Are Batting":"You Are Bowling")+'</h1><button id="matchBgmToggle" type="button" aria-pressed="'+(player.settings.bgm?'true':'false')+'">Background music '+(player.settings.bgm?'on':'off')+'</button><label>Background music volume (0 to 100 percent)<input id="matchBgmVolume" type="range" min="0" max="1" step=".05" value="'+(player.settings.bgmVolume??.25)+'"></label>'+header+teamStatus+commentary+groundCueLineHtml()+reviewOfferHtml()+simPanelHtml()+'<div id="matchActions">'+controls+'</div>'+keyboardHelpPanel()+
  (isTest()?'<button id="testSituationBtn" type="button" class="secondary" aria-keyshortcuts="Alt+T">Match situation</button> ':'')+(testCanDeclare()?'<button id="declareTest" class="secondary" aria-label="Declare this Test innings after at least one over">Declare innings</button>':'')+'<div class="log" style="margin-top:14px">'+match.log.map(l=>'<div class="tag" style="display:block;margin:4px 0">'+e(l)+'</div>').join("")+'</div><button class="secondary" id="quitMatchBtn" style="margin-top:14px">Quit Match</button></div>';
 }
 function quitMatch(){
@@ -5142,6 +5478,7 @@ function bblStartFixture(f){
  const sq=cupTeamSquadById(c,oppTeam);
  let oppXI=sq?blindSquadXI(sq).map(p=>({name:p.name,cat:p.cat,role:p.role||"",cap:!!p.cap,wk:!!p.wk})):[];
  while(oppXI.length<11)oppXI.push({name:"Opponent Player "+(oppXI.length+1),cat:oppXI.length<4?"B1":oppXI.length<7?"B2":"B3",role:"",cap:false,wk:false});
+ try{pallyResetGroundState()}catch(x){}
  const s={
   fixtureNo:f.no,fixtureStage:f.stage,myTeam:c.myTeam,oppTeam,
   myXI:(c.xi||[]).map(p=>({name:p.name,cat:p.cat,role:p.role||"",cap:!!p.cap,wk:!!p.wk})),
@@ -5304,6 +5641,7 @@ function bblShot(shotKey){
   s.striker=null;
   bblLog(s,how+". Wicket "+s.score.wickets+"/10, "+bat.name+" out");
   playClip("out",how);speak(s.text);
+  try{pallyGroundEvent("out");pallySfxFielder("howzat",0.05)}catch(x){}
  }else{
   let runs=res.r;
   if(bat.cat==="B1"&&runs>0)runs*=2;
@@ -5315,6 +5653,7 @@ function bblShot(shotKey){
   bblLog(s,(res.six?"six":res.four?"four":runs+" runs")+", "+bat.name+" — "+s.score.runs+"/"+s.score.wickets);
   playImpact();
   playClip(res.six?"6":res.four?"4":String(res.r),null,()=>speak(s.text));speak(s.text);
+  try{pallyGroundEvent(res.r===0?(Math.random()<0.4?"wellfielded":"mine"):[1,2,3].includes(res.r)?"run":res.r===4?"four":res.r===6?"six":"run")}catch(x){}
  }
  bblAfterBall(s,out);
 }
@@ -5337,6 +5676,7 @@ function bblDeliver(deliveryKey){
   s.text=(res.wd?bblLine("wide"):bblLine("noball",{reason}))+" Score "+s.score.runs+"/"+s.score.wickets+"."+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
   bblLog(s,why+", 1 extra run");
   if(res.nb)playClip("noball",null,()=>speak(s.text));speak(s.text);
+  try{pallyGroundEvent(res.wd?"wide":"noball")}catch(x){}
   bblSet(s);render();announce(s.text,true);return;
  }
  let out=false;
@@ -5350,6 +5690,7 @@ function bblDeliver(deliveryKey){
   s.striker=null;
   bblLog(s,how+". Wicket "+s.score.wickets+"/10, "+bat.name+" out");
   playClip("out",how,null,()=>speak(s.text));speak(s.text);
+  try{pallyGroundEvent("out");pallySfxFielder("howzat",0.05)}catch(x){}
  }else{
   let runs=res.r;
   if(bat.cat==="B1"&&runs>0)runs*=2;
@@ -5361,6 +5702,7 @@ function bblDeliver(deliveryKey){
   if(res.r%2===1&&s.nonStriker!=null){const t=s.striker;s.striker=s.nonStriker;s.nonStriker=t;}
   bblLog(s,(res.r===6?"six":res.r===4?"four":runs+" runs")+", "+bat.name+" — "+s.score.runs+"/"+s.score.wickets);
   playClip(res.r===6?"6":res.r===4?"4":String(res.r),null,()=>speak(s.text));speak(s.text);
+  try{pallyGroundEvent(res.r===0?"wellfielded":[1,2,3].includes(res.r)?"run":res.r===4?"four":res.r===6?"six":"run")}catch(x){}
  }
  bblAfterBall(s,out);
 }
@@ -6028,9 +6370,35 @@ function simpleSettingsScreen(){
  +'<option value="english"'+(simpleCommentaryLang()==="english"?' selected':'')+'>English</option>'
  +'<option value="hindi"'+(simpleCommentaryLang()==="hindi"?' selected':'')+'>Hindi</option>'
  +'</select></label>'
+ +'<label class="s-toggle">Ground sounds language <select id="s_groundlang" style="min-height:44px;font-size:16px">'
+ +'<option value="auto"'+(simpleGroundLang()==="auto"?' selected':'')+'>Same as commentary</option>'
+ +'<option value="english"'+(simpleGroundLang()==="english"?' selected':'')+'>English</option>'
+ +'<option value="hindi"'+(simpleGroundLang()==="hindi"?' selected':'')+'>Hindi</option>'
+ +'</select></label>'
  +'<label class="s-toggle"><input id="s_tts" type="checkbox" '+(player.settings.tts?'checked':'')+'> Voice announcement (TTS) on</label>'
+ +'<p><button type="button" class="secondary" id="openSoundLevels" style="width:100%;min-height:52px" data-p="soundLevels">Sound levels (Ball, Impact, Feet, Umpire, Field, Ground, Crowd, Music, Voice)</button></p>'
  +'<button id="saveSimpleSettings" style="width:100%;min-height:56px;font-size:18px">Save</button>'
  +'<p><button type="button" class="secondary" style="width:100%;min-height:52px" data-p="home">Home</button></p></div>';
+}
+
+function soundLevelsScreen(){
+ return simpleTopBar()+'<div class="screen simple-settings"><h1 id="soundLevelsHeading" tabindex="-1">Sound levels</h1>'
+ +'<p class="s-hint">Volume for each kind of sound. 0 is off, 0.5 is half, 1 is full.</p>'
+ + PALLY_SOUND_CATS.map(cat=>'<label class="s-toggle">'+PALLY_SOUND_LABELS[cat]+' volume <input type="range" id="s_vol_'+cat+'" min="0" max="1" step="0.1" value="'+pallyCatVolume(cat)+'" aria-label="'+PALLY_SOUND_LABELS[cat]+' volume"></label>').join('')
+ +'<button id="saveSoundLevels" style="width:100%;min-height:56px;font-size:18px">Save sound levels</button>'
+ +'<p><button type="button" class="secondary" style="width:100%;min-height:52px" data-p="settings">Back to Settings</button></p></div>';
+}
+function saveSoundLevels(){
+ if(!player.settings.soundVolumes)player.settings.soundVolumes={};
+ PALLY_SOUND_CATS.forEach(cat=>{
+  const el=document.getElementById("s_vol_"+cat);
+  if(el&&el.value!==""&&el.value!=null){const n=Number(el.value);if(Number.isFinite(n))player.settings.soundVolumes[cat]=Math.max(0,Math.min(1,n));}
+ });
+ saveLocal();try{syncBgm()}catch(x){}
+ msg="Sound levels saved.";
+ announce("Sound levels saved. "+PALLY_SOUND_CATS.map(cat=>PALLY_SOUND_LABELS[cat]+" "+Math.round(pallyCatVolume(cat)*100)+" percent").join(", ")+".",true);
+ pushCloud();
+ render();
 }
 function saveSimpleSettings(){
  const sndEl=document.getElementById("s_sound"),ttsEl=document.getElementById("s_tts"),nsEl=document.getElementById("s_newsound"),lvlEl=document.getElementById("s_bgmlevel"),langEl=document.getElementById("s_lang");
@@ -6046,6 +6414,8 @@ function saveSimpleSettings(){
   player.settings.commentator=String(langEl.value);
   activeCommentaryPack=pickPackForSetting(player.settings.commentator);
  }
+ const groundEl=document.getElementById("s_groundlang");
+ if(groundEl&&groundEl.value&&["auto","english","hindi"].includes(String(groundEl.value)))player.settings.groundLang=String(groundEl.value);
  saveLocal();
  syncBgm();
  msg="Settings saved.";
@@ -6078,6 +6448,7 @@ function resultSimplePopup(){
  +'</div></div>';
 }
 function matchSimpleScreen(){
+ if(match&&!match.reviews)match.reviews={player:reviewAllowance(),ai:reviewAllowance()};
  if(match.done)return resultSimplePopup();
  if(match.awaitingTossChoice)return tossSimpleScreen();
  const side=match.current,inn=currentInnings();
@@ -6115,9 +6486,9 @@ function matchSimpleScreen(){
  const chase=(match.target!=null&&match.innings>1)?(' · Target '+match.target):'';
  return '<div class="screen simple-match"><h1 id="matchHeading" tabindex="-1">'+(side==="player"?"You Are Batting":"You Are Bowling")+'</h1>'
  +'<div class="s-score" aria-label="Score '+inn.runs+' for '+inn.wickets+'">'+inn.runs+'/'+inn.wickets+'</div>'
- +'<p class="s-sub">'+overLine+chase+(match.superOver?' · Super Over':'')+'</p>'
+ +'<p class="s-sub">'+overLine+chase+(match.superOver?' · Super Over':'')+' · Reviews left: '+reviewsLeft()+'</p>'
  +'<div class="commentary s-line">'+e(match.text)+'</div>'
- +extra+'<div id="matchActions">'+controls+'</div>'
+ +groundCueLineHtml()+reviewOfferHtml()+extra+'<div id="matchActions">'+controls+'</div>'
  +'<p><button type="button" class="secondary" id="quitMatchBtn">Quit Match</button></p></div>';
 }
 function cupHubSimple(){
@@ -6316,6 +6687,7 @@ function renderContent(){
  else if(page==="individualRecords")body=individualRecordsScreen();
  else if(page==="selectXI")body=selectionXIScreen();
  else if(page==="settings")body=SIMPLE_UI?simpleSettingsScreen():settingsScreen();
+ else if(page==="soundLevels")body=soundLevelsScreen();
  else if(page==="leaderboard")body=leaderboardScreen();
  else if(page==="friends")body=friendsScreen();
  else if(page==="matchSetup")body=matchSetupScreen();
@@ -6410,6 +6782,9 @@ function bind(){
  });
  let quickPlayBtn=document.getElementById("quickPlay");if(quickPlayBtn)quickPlayBtn.onclick=startQuickMatch;
  let sSaveBtn=document.getElementById("saveSimpleSettings");if(sSaveBtn)sSaveBtn.onclick=saveSimpleSettings;
+ let sslBtn=document.getElementById("saveSoundLevels");if(sslBtn)sslBtn.onclick=saveSoundLevels;
+ let revBtn=document.getElementById("reviewBtn");if(revBtn)revBtn.onclick=useReview;
+ let accBtn=document.getElementById("acceptUmpireBtn");if(accBtn)accBtn.onclick=acceptUmpireDecision;
  let menuBtn=document.getElementById("menuBtn");if(menuBtn)menuBtn.onclick=()=>{if(match?.done){menuOpen=false;return}menuOpen=!menuOpen;render()};
  let closeMenu=document.getElementById("closeMenu");if(closeMenu)closeMenu.onclick=()=>{menuOpen=false;render()};
  let menuBack=document.getElementById("menuBack");if(menuBack)menuBack.onclick=(ev)=>{if(ev.target===menuBack){menuOpen=false;render()}};
@@ -6530,6 +6905,7 @@ function bind(){
   player.settings.commentaryVolume=+document.getElementById("cvol").value;
   player.settings.sfxVolume=+document.getElementById("svol").value;
   player.settings.commentator=document.getElementById("commLang").value;
+  const glAdv=document.getElementById("groundLangAdv");if(glAdv&&glAdv.value)player.settings.groundLang=String(glAdv.value);
   player.settings.runnerCue=!!(document.getElementById("runnerCue")||{}).checked;
   player.settings.gearBonuses=!!(document.getElementById("gearBonuses")||{}).checked;
   syncBgm();

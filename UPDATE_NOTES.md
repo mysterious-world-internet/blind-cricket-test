@@ -1,3 +1,62 @@
+# Blind Cricket test site update (2 Jan 2027, v18)
+
+Files: `index.html` (guest build, no sign-in, no network calls), `sw.js` (cache VERSION v17 -> v18), `UPDATE_NOTES.md`.
+Commit message: "v18: field and umpire sound language option".
+` sounds/` folder waisa hi hai, koi nayi sound file nahi judi; saari nayi awaazein code se banti hain.
+
+## v18 me kya badla
+
+### 1. Ground sounds language (commentary se alag)
+- Settings (simple) me naya option **Ground sounds language**: Same as commentary (default), English, Hindi.
+  "Same as commentary" ka matlab: Hindi commentary pack ho to ground/umpire ki awaaz Hindi, warna English.
+- Ground/field ki awaazein apni bhasha me: umpire ki calls (Out, Not out, Wide ball, No ball, Free hit,
+  third umpire ka faisla) aur fielder ki awaaz (Howzat, Run, Throw it in, Mine, Well fielded, Four, Six).
+- Har awaaz ke saath phone voice (TTS) us bhasha me bolti hai: Hindi me hi-IN awaz aur Devanagari line,
+  English me en-IN awaz aur English line. Match screen par neeche ek line me wahi text bhi dikhta hai.
+- Commentary languages (English, Hindi, Urdu, Telugu, Tamil, Kannada, Bengali) pehle jaise kaam karte hain.
+
+### 2. Review (DRS jaisa) main match me
+- Har side ko ek review milta hai per innings (Test me 2). Match screen par "Reviews left: N" dikhta hai.
+- Batter out hone par (Caught, Bowled, LBW, Run out, Stumped) ek **Review** box aata hai: bade
+  **Review (1 left)** aur **Accept decision** buttons. Agli ball khelne se pehle Review dabao.
+- Bowler ke roop me dot ball par kabhi umpire "not out" deta hai (LBW / Caught behind appeal) to bhi
+  Review box aata hai.
+- Review ka result: third umpire ka faisla. Out wala review 35% baar palat sakta hai (not out, dot ball),
+  not-out appeal 50% baar out ho sakta hai. Review dono tarah se kharch hota hai.
+- Review box screen reader se aasan hai: heading, decision text, button ka poora label (kitne review bache).
+- Review sirf normal match (PLAY quick match / saved match) me hai; tournament ka ball-by-ball (BBL) screen
+  me abhi nahi.
+
+### 3. CricSonic jaisa fuller sound system (sab code se)
+- Nayi sound layers: **Feet** (bowler run-up ki footsteps, ball release se pehle), **Umpire** (out/not out/
+  wide/no ball/free hit ke apne tones + voice), **Field** (fielder shouts ke tones + voice), **Ground**
+  (maidan ki halki hawa/ambience, crowd se alag), aur pehle se maujood Ball, Impact, Crowd, Music, Voice.
+- Settings me naya **Sound levels** menu (Settings screen par "Sound levels" button): har category ka apna
+  volume slider (0 se 1): Ball, Impact, Feet, Umpire, Field, Ground, Crowd, Music, Voice. Advanced settings
+  me bhi Sound levels ka link hai.
+- Har volume uska hi hissa kam/karta hai: Ball = ball ki hawa/bounce, Impact = bat aur stumps, Feet =
+  footsteps, Umpire = umpire calls, Field = fielder awaaz, Ground = ground ambience, Crowd = crowd murmur,
+  Music = background music, Voice = TTS/voice lines. Default sab 1 (v17 jaisi loudness).
+- Wide par "Wide ball!", no ball par "No ball!" aur ~1 second baad "Free hit!", out par "Out!" + Howzat,
+  four/six par "Four!"/"Six!" aur crowd swell.
+
+## Test karne ki list (v18, short)
+- Settings -> Ground sounds language = Hindi rakho, Commentary language English rakho, Save. Match khelo:
+  wide/no ball/out par umpire ki awaaz Hindi me aani chahiye (phone me Hindi TTS voice ho to).
+- Wahi match me Ground sounds language = English karo: wahi awaazein English me.
+- Batting me out hone par Review box dikhega: Review dabao (third umpire kuch cases me not out de dega),
+  ya Accept decision dabao. Bowling me dot ball par kabhi LBW appeal ka Review aayega.
+- Settings -> Sound levels -> Crowd 0.3, Music 0.2, Umpire 1 karke Save: crowd/music halka, umpire saaf.
+- Screen reader (TalkBack): Review button ka label "Review the umpire decision, 1 review left" padhta hai.
+
+## Limitations (v18)
+- Ground/umpire voice phone ke TTS par hai; phone me Hindi voice na ho to Hindi line sirf text me dikhegi.
+- Review sirf main match me hai, BBL (tournament ball by ball) me nahi.
+- Ground ambience/Dolby 3D jaisa spatial placement nahi, simple stereo hai (jo v14 se hai).
+- Asli phone speaker par loudness Pally check nahi kar sakta (headless tests).
+
+---
+
 # Blind Cricket test site update (2 Jan 2027, v17)
 
 Files: `index.html` (guest build, no sign-in, no network calls), `sw.js` (cache VERSION v16 -> v17), `UPDATE_NOTES.md`.
