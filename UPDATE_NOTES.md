@@ -1,3 +1,62 @@
+# Blind Cricket test site update (2 Jan 2027, v19)
+
+Files: `index.html` (guest build, no sign-in, no network calls), `sw.js` (cache VERSION v18 -> v19), `UPDATE_NOTES.md`.
+Commit message: "v19: spoken commentary voice and richer lines".
+`sounds/` folder waisa hi hai; CricSonic ya kisi aur ki recorded clip copy nahi ki gayi — sab apna code aur phone TTS hai.
+
+## v19 me kya badla
+
+### 1. Commentary voice (phone ki TTS se bolne wali commentary)
+- Har ball par outcome line ke saath running commentary phone ki speech engine (speechSynthesis) se bolti hai: boundary, wicket, over end, score, milestone aur death-over pressure lines.
+- Bhasha: Hindi mode me `hi-IN`, English mode me `en-IN`. Voice chunne ka tareeka: pehle usi bhasha ki Indian voice (`hi-IN` / `en-IN`), phir doosri Indian voice, phir phone ki default voice; natural/neural/Google voices ko preference.
+- Awaz ki loudness Voice level se judi hai: Commentary volume x Sound levels me Voice (0 se 1). Default 0.8 x 1 = 0.8.
+- Recorded clip pehle chalta hai; uske khatam hone par commentary voice bolti hai taaki dono ek saath na bolein. Clip na mile to turant bolti hai.
+- Settings me naye toggle:
+  - **Commentary voice on** (default on) — spoken commentary lines on/off.
+  - **My commentary voice** (default off) — neeche wala recorded voice pack hook.
+- Toggles ka rishta: Voice announcement (TTS) off ho to commentary voice nahi bolti; Sound on off ho to commentary voice nahi bolti; Commentary voice off ho to purani TTS announcement waise hi chalti hai.
+
+### 2. My commentary voice — apni recorded clips ka hook (sounds/voice/)
+- Apni recorded commentary clips daalne ke liye folder: `sounds/voice/<lang>/<clip>.mp3`, jahan `<lang>` = `hi` ya `en`, aur `<clip>` ye naam: `dot, one, two, three, four, five, six, out, wide, noball, score, over, fifty, hundred, team50, team100, death, chase`.
+- Settings me **My commentary voice** on karne par pehle yehi files bajti hain (TTS ki jagah). File na mile to ek baar koshish karke yaad rakh leta hai aur wahi line TTS se bol deta hai. Repo me abhi ye folder nahi hai, isliye default TTS hi chalti hai.
+- Ek ball par ek se zyada clip ho (jaise four + score + over) to clips ek ke baad ek bajte hain.
+- Kisi doosri app ke recorded voice/sound copy nahi kiye gaye.
+
+### 3. Commentary lines — zyada variety + naye pools
+- Har outcome (0-6, out, wide, no ball, bowl 0-6) ab **10 English + 10 Hindi** lines (pehle 8/6). Dono pools same keys, same count.
+- Naye pools (English aur Hindi dono me):
+  - **Score-aware**: "{runs} for {wkts} after {overs}" (jaise "20 for 1 after 3 overs") — boundary, wicket, wide/no-ball aur over end par.
+  - **Over end**: "End of over 3. Score 20 for 1." + chase me "Need X from Y balls."
+  - **Milestones**: batter fifty, hundred; team 50, team 100.
+  - **Death overs pressure**: aakhri 20% overs me (T20 me 17-20, 5-over me aakhri over, 50-over me 41-50) "Death overs! Every run counts now." waise lines; over end aur boundary/wicket par.
+- Ye lines match.text/s.text me bhi judti hain (text commentary aur log me dikhti hain) aur spoken commentary me bhi.
+
+### 4. Settings / technical
+- Ground sounds language option waisa hi hai (auto/English/Hindi).
+- `sw.js` VERSION v18 -> v19. `index.html` v19 app se rebuild. `sounds/` untouched.
+- Purane features (v13-v18: sound system, review, ground language, sound levels, tournament, Top Performers) waise hi.
+
+## Test karne ki list (v19, short)
+- Settings kholo: naye "Commentary voice on" aur "My commentary voice" dikhne chahiye; Ground sounds language waisa hi.
+- Match khelo (PLAY). Four maaro: pehle clip "FOUR!" phir phone voice poori line + score bolegi.
+- Ek over pura karo: "End of over 1. Score ..." sunai dega.
+- Bowler bano: out/wicket par wicket line + score sunai dega.
+- Commentary voice off karke dekho: sirf clip/purani TTS.
+- Hindi mode me lines Hindi me (hi-IN voice), English mode me English (en-IN voice).
+
+## Limitations (v19)
+- Phone me hi-IN/en-IN voice na ho to default voice ya sirf text line milegi.
+- Asli phone speaker par loudness/clarity headless test se verify nahi hoti.
+- My commentary voice pack me abhi repo me koi clip nahi hai; clips daalne par hi bajega.
+- Spoken lines lambi ho sakti hain (ball line + score + milestone ek saath); tez khelne par nayi line purani ko replace kar deti hai.
+
+## Tests (v19)
+- `node --check`: app_v19.js aur index.html ka script pass.
+- v18 test set adapted (simple settings me ab 5 checkbox, VERSION v19) sab pass: v18_test_new, v17_test_audio, v17_test_delivery, v17_test_features, v17_test_v13_features, test_v17, test_v17_new, v15 regression (loadtest, cup, rewards, v11, simple v12).
+- Naya `test_v19_new.mjs`: pools sync (10/10), score/milestone/death pools, voice choice (hi-IN > en-IN > default), volume Voice level, tts/sound/commentaryVoice gates, clip ke baad bolna, recorded clip hook + missing file TTS fallback, settings save, VERSION v19.
+
+---
+
 # Blind Cricket test site update (2 Jan 2027, v18)
 
 Files: `index.html` (guest build, no sign-in, no network calls), `sw.js` (cache VERSION v17 -> v18), `UPDATE_NOTES.md`.

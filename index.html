@@ -448,7 +448,7 @@ function tournamentUnlocked(t,p){return p.matches>=t.reqMatches&&p.wins>=t.reqWi
 /* ==================================================================
    2. PLAYER DATA STRUCTURE
    ================================================================== */
-const DEFAULT_SETTINGS={tts:true,commentary:true,sfx:true,bgm:true,newSound:true,bgmVolume:.35,commentaryVolume:.8,sfxVolume:.8,commentator:"extra_default",runnerCue:false,gearBonuses:false,groundLang:"auto",soundVolumes:{ball:1,impact:1,feet:1,umpire:1,field:1,ground:1,crowd:1,music:1,voice:1}};
+const DEFAULT_SETTINGS={tts:true,commentary:true,sfx:true,bgm:true,newSound:true,commentaryVoice:true,myVoice:false,bgmVolume:.35,commentaryVolume:.8,sfxVolume:.8,commentator:"extra_default",runnerCue:false,gearBonuses:false,groundLang:"auto",soundVolumes:{ball:1,impact:1,feet:1,umpire:1,field:1,ground:1,crowd:1,music:1,voice:1}};
 const base={
  uid:"",email:"",name:"Player",photoURL:"",balance:2000,level:1,xp:0,
  matches:0,wins:0,losses:0,runs:0,wickets:0,fours:0,sixes:0,fifties:0,centuries:0,
@@ -821,6 +821,155 @@ function speak(t){
   speechSynthesis.speak(u);
  }catch(x){console.warn("speech synthesis",x)}
 }
+
+/* v19: SPOKEN COMMENTARY VOICE.
+   Phone speech (speechSynthesis) reads the running commentary line and key
+   events in the selected language (hi-IN for Hindi, en-IN for English), with
+   the Voice level volume. It waits for the recorded clip to finish so the two
+   voices do not talk over each other. The optional "My commentary voice" pack
+   plays files from sounds/voice/<lang>/<clip>.mp3 when present; a missing
+   file is remembered and the same line falls back to TTS. */
+const PALLY_VOICE={pending:null,active:false,speaking:false,seq:0,spoken:0,clips:0,fallbacks:0,misses:{},lastText:"",lastLang:"",lastVoice:"",lastClip:"",lastAt:0};
+const PALLY_VOICE_CLIP_NAMES={"0":"dot","1":"one","2":"two","3":"three","4":"four","5":"five","6":"six","out":"out","bowlWkt":"out","wide":"wide","noball":"noball","score":"score","over":"over","fifty":"fifty","hundred":"hundred","team50":"team50","team100":"team100","death":"death","chase":"chase"};
+function pallyVoiceLang(){return pallyLangCode()==="hi"?"hi":"en"}
+function pallyCommVoiceEnabled(){
+ try{
+  if(SIM_QUIET)return false;
+  if(!player||!player.settings)return false;
+  if(!player.settings.tts)return false;
+  if(!player.settings.commentary)return false;
+  if(player.settings.commentaryVoice===false)return false;
+  if(typeof speechSynthesis==="undefined"||typeof SpeechSynthesisUtterance==="undefined")return false;
+  return true;
+ }catch(x){return false}
+}
+function pallyVoiceVolume(){
+ try{
+  const raw=player.settings.commentaryVolume;
+  const cv=Number(raw);
+  const base=(raw!==""&&raw!=null&&Number.isFinite(cv))?cv:0.8;
+  return Math.max(0,Math.min(1,base*pallyCatVolume("voice")));
+ }catch(x){return 0}
+}
+function pallyVoiceScore(v,code){
+ const lang=String(v&&v.lang||"").toLowerCase().replace("_","-");
+ const name=String(v&&v.name||"").toLowerCase();
+ const prefs=code==="hi"?["hi-in","hi","en-in","en"]:["en-in","en-gb","en-us","en","hi-in","hi"];
+ let base=-1;
+ for(let i=0;i<prefs.length;i++){const p=prefs[i];if(lang===p||lang.startsWith(p+"-")){base=(prefs.length-i)*10;break}}
+ if(base<0)return -1;
+ if(/natural|neural|premium|enhanced/.test(name))base+=5;
+ if(/google/.test(name))base+=3;
+ if(v&&v.localService===false)base+=2;
+ if(/espeak|compact|robot/.test(name))base-=3;
+ return base;
+}
+function pallyPickVoice(code){
+ try{
+  const vs=speechSynthesis.getVoices?speechSynthesis.getVoices():[];
+  if(!vs||!vs.length)return null;
+  let best=null,bs=-1;
+  for(const v of vs){const sc=pallyVoiceScore(v,code);if(sc>bs){bs=sc;best=v}}
+  return bs>=0?best:null;
+ }catch(x){return null}
+}
+function pallyCommVoiceTTSSpeak(text){
+ const code=pallyVoiceLang(),vol=pallyVoiceVolume();
+ if(vol<=0)return false;
+ try{
+  if(speechSynthesis.speaking&&PALLY_VOICE.active){try{speechSynthesis.cancel()}catch(x){}}
+  const u=new SpeechSynthesisUtterance(text);
+  u.volume=vol;
+  u.lang=code==="hi"?"hi-IN":"en-IN";
+  const v=pallyPickVoice(code);
+  if(v)u.voice=v;
+  PALLY_VOICE.active=true;
+  try{
+   u.onstart=()=>{PALLY_VOICE.active=true};
+   u.onend=()=>{PALLY_VOICE.active=false};
+   u.onerror=()=>{PALLY_VOICE.active=false};
+  }catch(x){}
+  speechSynthesis.speak(u);
+  PALLY_VOICE.spoken++;PALLY_VOICE.lastText=text;PALLY_VOICE.lastLang=u.lang;PALLY_VOICE.lastVoice=v?String(v.name||""):"";
+  PALLY_VOICE.lastAt=Date.now?Date.now():0;
+  return true;
+ }catch(x){return false}
+}
+function pallyVoiceClipKeys(meta){
+ const keys=[];
+ if(!meta)return keys;
+ const base=PALLY_VOICE_CLIP_NAMES[String(meta.kind||"")];
+ if(base)keys.push(base);
+ (Array.isArray(meta.extras)?meta.extras:[]).forEach(k=>{const n=PALLY_VOICE_CLIP_NAMES[String(k)]||String(k);if(n&&keys.indexOf(n)<0)keys.push(n)});
+ return keys;
+}
+function pallyVoicePlayClips(keys,text,lang,vol){
+ const list=keys.filter(k=>!PALLY_VOICE.misses[lang+"/"+k]);
+ if(!list.length)return false;
+ const seq=++PALLY_VOICE.seq;
+ let idx=0,anyStarted=false;
+ const next=()=>{
+  if(seq!==PALLY_VOICE.seq)return;
+  if(idx>=list.length){
+   PALLY_VOICE.speaking=false;
+   if(!anyStarted){PALLY_VOICE.fallbacks++;pallyCommVoiceTTSSpeak(text)}
+   return;
+  }
+  const key=list[idx++],url=soundUrl("voice/"+lang+"/"+key+".mp3");
+  let a=null;
+  try{a=new Audio(url)}catch(x){}
+  let settled=false;
+  const fail=()=>{if(settled)return;settled=true;PALLY_VOICE.misses[lang+"/"+key]=true;if(seq!==PALLY_VOICE.seq)return;next()};
+  if(!a){fail();return}
+  try{if("volume" in a)a.volume=vol;if("preload" in a)a.preload="auto"}catch(x){}
+  try{a.onended=()=>{if(seq!==PALLY_VOICE.seq)return;next()}}catch(x){}
+  try{if(a.addEventListener)a.addEventListener("error",fail)}catch(x){}
+  let started=null;
+  try{started=a.play()}catch(x){fail();return}
+  const ok=()=>{if(settled)return;settled=true;anyStarted=true;PALLY_VOICE.speaking=true;PALLY_VOICE.clips++;PALLY_VOICE.lastClip="voice/"+lang+"/"+key+".mp3";PALLY_VOICE.lastAt=Date.now?Date.now():0};
+  if(started&&typeof started.then==="function")started.then(ok,fail);else ok();
+ };
+ PALLY_VOICE.speaking=true;
+ next();
+ return true;
+}
+function pallyCommVoiceSay(text,meta){
+ const t=String(text||"").trim();
+ if(!t)return false;
+ PALLY_VOICE.pending={text:t,meta:meta||null,at:Date.now?Date.now():0};
+ if(!pallyCommVoiceEnabled())return false;
+ try{
+  if(page==="match"&&match&&match.done)return false;
+  if(page==="bbl"){const s=bblGet();if(s&&s.step==="done")return false}
+ }catch(x){}
+ if(typeof commentaryTalking!=="undefined"&&commentaryTalking)return true;
+ return pallyCommVoiceFlush();
+}
+function pallyCommVoiceFlush(){
+ const p=PALLY_VOICE.pending;
+ if(!p)return false;
+ if(typeof commentaryTalking!=="undefined"&&commentaryTalking)return false;
+ PALLY_VOICE.pending=null;
+ if(!pallyCommVoiceEnabled())return false;
+ try{
+  if(page==="match"&&match&&match.done)return false;
+  if(page==="bbl"){const s=bblGet();if(s&&s.step==="done")return false}
+ }catch(x){}
+ const vol=pallyVoiceVolume();if(vol<=0)return false;
+ const lang=pallyVoiceLang();
+ if(player.settings.myVoice){
+  const keys=pallyVoiceClipKeys(p.meta);
+  if(keys.length&&pallyVoicePlayClips(keys,p.text,lang,vol))return true;
+ }
+ return pallyCommVoiceTTSSpeak(p.text);
+}
+function pallyCommentate(text,meta){
+ if(pallyCommVoiceEnabled())return pallyCommVoiceSay(text,meta);
+ speak(text);
+ return false;
+}
+function pallyVoiceDebug(){return JSON.parse(JSON.stringify(PALLY_VOICE))}
+
 let announceSerial=0,lastAnnouncedText="";
 const liveTwins={};
 function announce(t,urgent){
@@ -1729,7 +1878,7 @@ function armCommentaryWatchdog(generation){
  clearCommentaryWatchdog();
  const seconds=Number.isFinite(commentaryAudio.duration)&&commentaryAudio.duration>0?commentaryAudio.duration:15;
  const ms=Math.min(Math.max(seconds*1000+4000,6000),60000);
- commentaryWatchdog=setTimeout(()=>{commentaryWatchdog=null;if(generation===clipGeneration&&commentaryTalking){commentaryExpectPlaying=false;commentaryTalking=false;completeFinalAudio()}},ms);
+ commentaryWatchdog=setTimeout(()=>{commentaryWatchdog=null;if(generation===clipGeneration&&commentaryTalking){commentaryExpectPlaying=false;commentaryTalking=false;try{pallyCommVoiceFlush()}catch(x){}completeFinalAudio()}},ms);
 }
 let clipGeneration=0,commentaryTalking=false,finalAudioWait=null,finalAudioTimer=null;
 const SOUND_ROOT="./sounds/"; // GitHub Pages repository URL is case-sensitive: /Blind_cricket/.
@@ -1757,15 +1906,16 @@ function playClip(eventKey,dismissalType,onUnavailable,onComplete){
  if(!paths.length){commentaryTalking=false;console.info("No commentary clip for",eventKey,"in",activeCommentaryPack);return false}
  const generation=++clipGeneration;
  commentaryTalking=true;commentaryExpectPlaying=false;clearCommentaryWatchdog();
- commentaryAudio.onended=()=>{if(generation===clipGeneration){commentaryTalking=false;completeFinalAudio();if(onComplete)onComplete()}};
+ commentaryAudio.onended=()=>{if(generation===clipGeneration){commentaryTalking=false;try{pallyCommVoiceFlush()}catch(x){}completeFinalAudio();if(onComplete)onComplete()}};
  let attempt=0;
  commentaryAudio.pause();commentaryAudio.onerror=null;
  try{commentaryAudio.currentTime=0}catch{}
  if(window.speechSynthesis&&player.settings.tts)speechSynthesis.cancel();
+ try{PALLY_VOICE.pending=null;PALLY_VOICE.active=false}catch(x){}
  commentaryAudio.volume=player.settings.commentaryVolume??.8;
  function next(){
   if(generation!==clipGeneration)return;
-  if(attempt>=paths.length){commentaryTalking=false;completeFinalAudio();if(onUnavailable)onUnavailable();else{announce("Commentary recording could not play. Text commentary is available.",true);speak(match?.text||"Commentary recording unavailable.")}return}
+  if(attempt>=paths.length){commentaryTalking=false;let voiceSaid=false;try{voiceSaid=pallyCommVoiceFlush()}catch(x){}completeFinalAudio();if(onUnavailable)onUnavailable();else if(!voiceSaid){announce("Commentary recording could not play. Text commentary is available.",true);speak(match?.text||"Commentary recording unavailable.")}return}
   let handled=false;
   const retry=()=>{if(handled||generation!==clipGeneration)return;handled=true;next()};
   commentaryAudio.onerror=retry;
@@ -1814,49 +1964,67 @@ function pickDismissalClip(type){
 }
 function dismissalType(){return ["Caught","Bowled","Run out","LBW","Stumped"][Math.floor(Math.random()*5)]}
 
-/* v13: one-line commentary is picked from 8 variants per outcome so the same
-   sentence does not repeat ball after ball. The sound clip names and every
-   playClip call stay exactly as they were. */
+/* v13/v19: one-line commentary pools. Every outcome has 10 variants in English
+   and 10 in Hindi (same keys, same counts) so the spoken commentary does not
+   repeat ball after ball. Score, over-end, milestone and death-over lines are
+   added around the outcome line by pallyBallExtras(). The sound clip names and
+   every playClip call stay exactly as they were. */
 const COMMENTARY_VARIANTS={
- "0":["Dot ball. No run.","Beaten! No run.","Defended back, dot ball.","No run, fielded cleanly.","Swing and a miss, dot ball.","Straight to the fielder, no run.","Tight line, dot ball.","Blocked, no run."],
- "1":["1 run scored.","Tucked away for a single.","Quick single taken.","Pushed into the gap for one.","Nudged for 1 run.","Easy single.","One run, good running.","Dabbed for a single."],
- "2":["2 runs scored.","Driven for a couple.","Good running, 2 runs.","Placed in the gap for two.","Two runs taken.","Punched for a couple.","2 runs, sharp running.","Placed for two."],
- "3":["3 runs scored.","Great running, three runs.","Driven into the gap for three.","Three runs taken.","Good placement for 3 runs.","Hard run three!","Three runs, excellent running.","Lofted into space for three."],
- "4":["FOUR! Cracking shot.","FOUR! Right through the gap.","Boundary! Four runs.","Beautifully timed for four!","That's a four, raced to the fence.","Four runs, unstoppable.","Punched away for four!","FOUR! Perfect timing."],
- "5":["5 runs scored.","Five runs taken with hard running.","Great effort, 5 runs.","Five runs! Excellent placement.","5 runs, all run hard.","Fielder cuts it off, five runs taken.","Five runs for the batter.","Superb running, 5 runs."],
- "6":["SIX! Out of the park.","Big six!","Clean strike for six!","Over the boundary for six!","Maximum! Six runs.","Six runs, struck with power.","Into the stands, six!","SIX! What a hit."],
- "out":["OUT! {how}. Wicket falls.","Gone! {how}. Big wicket.","{how}! The batter has to go.","OUT! {how}. That's the breakthrough.","Wicket! {how}. Back to the pavilion.","OUT! {how}. Huge moment.","{how}! Wicket down.","OUT! {how}. The batter is dismissed."],
- "wide":["Wide! One extra run; the ball is bowled again.","That's a wide. One extra run.","Wide called. One run and the ball comes again.","Down the leg side, wide. One extra run.","Too wide! Extra run, ball to be bowled again.","Umpire signals wide. One extra run.","Wide ball, one extra run.","Wide! Free run for the batting side."],
- "noball":["No ball, {reason}! One extra run; the ball is bowled again.","No ball called: {reason}. Extra run, bowl again.","{reason}: no ball! One extra run.","Umpire signals no ball, {reason}. Free run.","No ball! {reason}. One run added, same ball again.","Extra delivery: no ball, {reason}. One extra run.","No ball, {reason}. One run and the ball is re-bowled.","Call of no ball: {reason}. One extra run."],
- "bowlWkt":["OUT! {how}. You've taken a wicket.","Wicket! {how}. Great ball.","GOT HIM! {how}. A wicket for you.","OUT! {how}. That's your breakthrough.","Wicket! {how}. Superb bowling.","OUT! {how}. You have the wicket.","Gone! {how}. Wicket to your name.","OUT! {how}. Brilliant delivery."],
- "bowl0":["Dot ball. Excellent bowling.","No run, tight delivery.","Beaten! Dot ball.","Defended, no run.","Good ball, dot.","Blocked back, no run.","Straight to the fielder, dot ball.","Dot ball, pressure on."],
- "bowl1":["1 run conceded.","Single taken.","Quick single off your bowling.","One run, good running.","Nudged for a single.","1 run given.","Single, fine fielding.","They take one."],
- "bowl2":["2 runs conceded.","Couple taken.","Driven for two.","Good running, 2 runs.","Two runs off the bowling.","Placed for a couple.","2 runs given.","They take two."],
- "bowl3":["3 runs conceded.","Three runs taken.","Good running for three.","3 runs off the bowling.","Placed for three.","Three runs given.","They run hard for three.","3 runs, fine placement."],
- "bowl4":["FOUR conceded.","Boundary conceded, four runs.","That's four runs.","Four runs off the bowling.","FOUR! Good shot.","Four conceded through the gap.","Boundary! Four runs.","Four runs given."],
- "bowl5":["5 runs conceded.","Five runs taken.","Good running for five.","5 runs off the bowling.","Five runs given.","They run hard for five.","Five runs, good placement.","Five runs, excellent running."],
- "bowl6":["SIX conceded.","Big six conceded!","Six runs off the bowling.","SIX! Cleared the boundary.","Maximum conceded, six runs.","Six runs given.","That's gone for six!","SIX conceded, big hit."]
+ "0":["Dot ball. No run.","Beaten! No run.","Defended back, dot ball.","No run, fielded cleanly.","Swing and a miss, dot ball.","Straight to the fielder, no run.","Tight line, dot ball.","Blocked, no run.","Dot ball. Good pressure.","No run. Solid defence."],
+ "1":["1 run scored.","Tucked away for a single.","Quick single taken.","Pushed into the gap for one.","Nudged for 1 run.","Easy single.","One run, good running.","Dabbed for a single.","Single, strike rotated.","One run, quick call."],
+ "2":["2 runs scored.","Driven for a couple.","Good running, 2 runs.","Placed in the gap for two.","Two runs taken.","Punched for a couple.","2 runs, sharp running.","Placed for two.","Couple, good placement.","Two runs, good running."],
+ "3":["3 runs scored.","Great running, three runs.","Driven into the gap for three.","Three runs taken.","Good placement for 3 runs.","Hard run three!","Three runs, excellent running.","Lofted into space for three.","Three runs, quick running.","They run three."],
+ "4":["FOUR! Cracking shot.","FOUR! Right through the gap.","Boundary! Four runs.","Beautifully timed for four!","That's a four, raced to the fence.","Four runs, unstoppable.","Punched away for four!","FOUR! Perfect timing.","FOUR! No chance for the fielder.","Cracked away for four!"],
+ "5":["5 runs scored.","Five runs taken with hard running.","Great effort, 5 runs.","Five runs! Excellent placement.","5 runs, all run hard.","Fielder cuts it off, five runs taken.","Five runs for the batter.","Superb running, 5 runs.","Five runs, great chase by the fielder.","They run five!"],
+ "6":["SIX! Out of the park.","Big six!","Clean strike for six!","Over the boundary for six!","Maximum! Six runs.","Six runs, struck with power.","Into the stands, six!","SIX! What a hit.","SIX! That's gone miles.","Massive six!"],
+ "out":["OUT! {how}. Wicket falls.","Gone! {how}. Big wicket.","{how}! The batter has to go.","OUT! {how}. That's the breakthrough.","Wicket! {how}. Back to the pavilion.","OUT! {how}. Huge moment.","{how}! Wicket down.","OUT! {how}. The batter is dismissed.","GOT HIM! {how}.","{how}! What a wicket."],
+ "wide":["Wide! One extra run; the ball is bowled again.","That's a wide. One extra run.","Wide called. One run and the ball comes again.","Down the leg side, wide. One extra run.","Too wide! Extra run, ball to be bowled again.","Umpire signals wide. One extra run.","Wide ball, one extra run.","Wide! Free run for the batting side.","Sprayed wide, one extra run.","Umpire's arm out: wide, one run."],
+ "noball":["No ball, {reason}! One extra run; the ball is bowled again.","No ball called: {reason}. Extra run, bowl again.","{reason}: no ball! One extra run.","Umpire signals no ball, {reason}. Free run.","No ball! {reason}. One run added, same ball again.","Extra delivery: no ball, {reason}. One extra run.","No ball, {reason}. One run and the ball is re-bowled.","Call of no ball: {reason}. One extra run.","No ball! {reason}. Free hit coming up.","Umpire says no ball, {reason}. Extra run."],
+ "bowlWkt":["OUT! {how}. You've taken a wicket.","Wicket! {how}. Great ball.","GOT HIM! {how}. A wicket for you.","OUT! {how}. That's your breakthrough.","Wicket! {how}. Superb bowling.","OUT! {how}. You have the wicket.","Gone! {how}. Wicket to your name.","OUT! {how}. Brilliant delivery.","{how}! Big wicket for you.","OUT! {how}. What a ball!"],
+ "bowl0":["Dot ball. Excellent bowling.","No run, tight delivery.","Beaten! Dot ball.","Defended, no run.","Good ball, dot.","Blocked back, no run.","Straight to the fielder, dot ball.","Dot ball, pressure on.","No run. Great line.","Dot ball, well bowled."],
+ "bowl1":["1 run conceded.","Single taken.","Quick single off your bowling.","One run, good running.","Nudged for a single.","1 run given.","Single, fine fielding.","They take one.","One run, easy single.","1 run off the ball."],
+ "bowl2":["2 runs conceded.","Couple taken.","Driven for two.","Good running, 2 runs.","Two runs off the bowling.","Placed for a couple.","2 runs given.","They take two.","Two runs, good placement.","Couple off the ball."],
+ "bowl3":["3 runs conceded.","Three runs taken.","Good running for three.","3 runs off the bowling.","Placed for three.","Three runs given.","They run hard for three.","3 runs, fine placement.","Three runs, quick running.","Three off the ball."],
+ "bowl4":["FOUR conceded.","Boundary conceded, four runs.","That's four runs.","Four runs off the bowling.","FOUR! Good shot.","Four conceded through the gap.","Boundary! Four runs.","Four runs given.","FOUR! Pierced the field.","Four runs, no chance."],
+ "bowl5":["5 runs conceded.","Five runs taken.","Good running for five.","5 runs off the bowling.","Five runs given.","They run hard for five.","Five runs, good placement.","Five runs, excellent running.","Five runs, fielder chases hard.","Five off the ball."],
+ "bowl6":["SIX conceded.","Big six conceded!","Six runs off the bowling.","SIX! Cleared the boundary.","Maximum conceded, six runs.","Six runs given.","That's gone for six!","SIX conceded, big hit.","SIX! Out of the park.","Six runs, hit hard."],
+ "score":["{runs} for {wkts} after {overs}.","Score reads {runs} for {wkts} after {overs}.","{runs} for {wkts}, {overs} gone.","After {overs}: {runs} for {wkts}.","The score is {runs} for {wkts} after {overs}.","{runs} for {wkts} on the board after {overs}."],
+ "overEnd":["End of over {over}. Score {runs} for {wkts}.","Over {over} done. {runs} for {wkts}.","That's the end of over {over}. {runs} for {wkts}.","Over {over} complete. {runs} runs, {wkts} wickets.","End of over {over}: {runs} for {wkts}."],
+ "fifty":["Fifty for {name}! A fine innings.","That's fifty for {name}. Keep going!","{name} brings up fifty with a fine knock.","Fifty up for {name}! Great batting.","{name} reaches fifty. What an innings!"],
+ "hundred":["Hundred for {name}! Magnificent century!","That's a century for {name}! Brilliant batting.","{name} reaches a hundred! What a knock!","A hundred up for {name}. Superb innings!"],
+ "team50":["Team fifty up!","Fifty runs up for the batting side.","That's the fifty for the team.","Team reaches fifty. Good platform.","Fifty on the board for the team."],
+ "team100":["Team hundred up! Superb batting.","That's a hundred for the team!","Team reaches three figures. Great going.","Hundred runs up for the batting side!"],
+ "death":["Death overs! Every run counts now.","{ballsLeft} balls left. Pressure is building!","The pressure is on in the death overs.","Tight overs ahead. Every ball matters.","{ballsLeft} balls to go. Nerves tested!","Death over pressure. Scoreboard is ticking."],
+ "chase":["Need {need} more from {ballsLeft} balls.","{need} runs needed off {ballsLeft} balls.","Chase on: {need} from {ballsLeft}.","They need {need} from {ballsLeft} balls to win.","{need} to get in {ballsLeft} balls. Game on!","Target {need} runs away with {ballsLeft} balls left."]
 };
-/* v17: Hindi text commentary for Hindi mode (English map above stays as is). */
+/* v19: Hindi pools kept in sync with the English pools (same keys, same counts). */
 const COMMENTARY_VARIANTS_HI={
- "0":["डॉट बॉल, कोई रन नहीं।","रन नहीं, गेंद सीधी फील्डर के पास।","बच गया, कोई रन नहीं।","रक्षात्मक खेल, डॉट बॉल।","खाली गई, कोई रन नहीं।","सटीक लाइन, डॉट बॉल।"],
- "1":["एक रन।","हल्का छुआ, एक रन।","तेज़ दौड़कर एक रन।","गैप में खेला, एक रन।","एक रन, अच्छी दौड़।","सिंगल लिया, एक रन।"],
- "2":["दो रन।","दो रन, अच्छा खेल।","गैप में दो रन।","तेज़ दौड़, दो रन।","दो रन लिए गए।","अच्छा शॉट, दो रन।"],
- "3":["तीन रन।","शानदार दौड़, तीन रन।","गैप में तीन रन।","तीन रन लिए गए।","तीन रन, बढ़िया दौड़।","अच्छी जगह, तीन रन।"],
- "4":["चौका! ज़ोरदार शॉट।","चौका! गैप से बाहर।","चार रन, बाउंड्री!","कमाल की टाइमिंग, चौका!","चार रन, गेंद बाउंड्री पर।","शानदार चौका! चार रन।"],
- "5":["पाँच रन।","तेज़ दौड़, पाँच रन।","पाँच रन लिए गए।","शानदार दौड़, पाँच रन।","पाँच रन, अच्छी जगह।","पाँच रन, बढ़िया प्रयास।"],
- "6":["छक्का! गेंद स्टैंड में।","बड़ा छक्का!","क्लीन हिट, छह रन!","छह रन, बाउंड्री के पार!","मैक्सिमम, छह रन!","जोरदार छक्का, छह रन!"],
- "out":["आउट! {how}। विकेट गिरा।","गया! {how}। बड़ा विकेट।","{how}! बल्लेबाज़ आउट।","आउट! {how}। बड़ी सफलता।","विकेट! {how}। बल्लेबाज़ पवेलियन लौटा।","आउट! {how}। बल्लेबाज़ आउट हो गया।"],
- "wide":["वाइड! एक अतिरिक्त रन, गेंद फिर।","वाइड, एक रन और गेंद दोबारा।","अंपायर ने वाइड दिया, एक रन।","वाइड! फ्री रन मिला।","गेंद बहुत बाहर, वाइड।","वाइड! एक रन, अगली गेंद।"],
- "noball":["नो बॉल, {reason}! एक अतिरिक्त रन, गेंद दोबारा।","नो बॉल: {reason}। एक रन और दोबारा गेंद।","{reason}: नो बॉल! एक अतिरिक्त रन।","अंपायर ने नो बॉल दिया, {reason}।","नो बॉल! {reason}। एक रन जुड़ा।","नो बॉल, {reason}। एक रन और गेंद दोबारा।"],
- "bowlWkt":["आउट! {how}। आपको विकेट मिला।","विकेट! {how}। बढ़िया गेंद।","मिल गया! {how}। आपका विकेट।","आउट! {how}। बड़ी सफलता।","विकेट! {how}। शानदार गेंदबाज़ी।","आउट! {how}। कमाल की डिलीवरी।"],
- "bowl0":["डॉट बॉल, बढ़िया गेंदबाज़ी।","रन नहीं, टाइट गेंद।","बच गया, डॉट बॉल।","रक्षात्मक खेल, कोई रन नहीं।","अच्छी गेंद, डॉट।","फील्डर के पास, डॉट बॉल।"],
- "bowl1":["एक रन दिया।","सिंगल लिया गया।","आपकी गेंद पर एक रन।","एक रन, अच्छी दौड़।","सिंगल, बढ़िया फील्डिंग।","उन्होंने एक रन लिया।"],
- "bowl2":["दो रन दिए।","जोड़ी बन गई।","दो रन, अच्छा शॉट।","आपकी गेंद पर दो रन।","दो रन लिए गए।","गैप में दो रन।"],
- "bowl3":["तीन रन दिए।","तीन रन लिए गए।","तीन रन, अच्छी दौड़।","आपकी गेंद पर तीन रन।","अच्छी जगह, तीन रन।","तीन रन, बढ़िया दौड़।"],
- "bowl4":["चौका दिया।","चार रन दिए।","यह चौका है।","आपकी गेंद पर चार रन।","चौका! अच्छा शॉट।","गैप से चार रन।"],
- "bowl5":["पाँच रन दिए।","पाँच रन लिए गए।","पाँच रन, अच्छी दौड़।","आपकी गेंद पर पाँच रन।","पाँच रन, बढ़िया दौड़।","पाँच रन, अच्छी जगह।"],
- "bowl6":["छक्का दिया।","बड़ा छक्का! छह रन।","आपकी गेंद पर छह रन।","छक्का! बाउंड्री के पार।","छह रन दिए।","बड़ा शॉट, छह रन।"]
+ "0":["डॉट बॉल, कोई रन नहीं।","रन नहीं, गेंद सीधी फील्डर के पास।","बच गया, कोई रन नहीं।","रक्षात्मक खेल, डॉट बॉल।","खाली गई, कोई रन नहीं।","सटीक लाइन, डॉट बॉल।","डॉट बॉल, अच्छा दबाव।","कोई रन नहीं, मजबूत डिफेंस।","गेंद चूकी, कोई रन नहीं।","डॉट बॉल, गेंदबाज़ खुश।"],
+ "1":["एक रन।","हल्का छुआ, एक रन।","तेज़ दौड़कर एक रन।","गैप में खेला, एक रन।","एक रन, अच्छी दौड़।","सिंगल लिया, एक रन।","एक रन, स्ट्राइक बदली।","सिंगल, तेज़ कॉल।","एक रन लिया गया।","हल्का शॉट, एक रन।"],
+ "2":["दो रन।","दो रन, अच्छा खेल।","गैप में दो रन।","तेज़ दौड़, दो रन।","दो रन लिए गए।","अच्छा शॉट, दो रन।","दो रन, तेज़ दौड़।","गैप में खेला, दो रन।","जोड़ी पूरी, दो रन।","दो रन, बढ़िया जगह।"],
+ "3":["तीन रन।","शानदार दौड़, तीन रन।","गैप में तीन रन।","तीन रन लिए गए।","तीन रन, बढ़िया दौड़।","अच्छी जगह, तीन रन।","तीन रन, तेज़ दौड़।","तीन रन, शानदार प्रयास।","तीन रन पूरे।","तीन रन निकाले।"],
+ "4":["चौका! ज़ोरदार शॉट।","चौका! गैप से बाहर।","चार रन, बाउंड्री!","कमाल की टाइमिंग, चौका!","चार रन, गेंद बाउंड्री पर।","शानदार चौका! चार रन।","चौका! फील्डर के पास मौका नहीं।","चार रन, शानदार शॉट।","चौका! बाउंड्री की ओर।","जोरदार चार रन!"],
+ "5":["पाँच रन।","तेज़ दौड़, पाँच रन।","पाँच रन लिए गए।","शानदार दौड़, पाँच रन।","पाँच रन, अच्छी जगह।","पाँच रन, बढ़िया प्रयास।","पाँच रन, फील्डर ने दौड़कर रोका।","पाँच रन, तेज़ दौड़।","पाँच रन पूरे।","पाँच रन निकाले।"],
+ "6":["छक्का! गेंद स्टैंड में।","बड़ा छक्का!","क्लीन हिट, छह रन!","छह रन, बाउंड्री के पार!","मैक्सिमम, छह रन!","जोरदार छक्का, छह रन!","छक्का! बहुत दूर।","छह रन, ज़बरदस्त हिट।","छक्का! गेंद गायब।","भारी छक्का!"],
+ "out":["आउट! {how}। विकेट गिरा।","गया! {how}। बड़ा विकेट।","{how}! बल्लेबाज़ आउट।","आउट! {how}। बड़ी सफलता।","विकेट! {how}। बल्लेबाज़ पवेलियन लौटा।","आउट! {how}। बल्लेबाज़ आउट हो गया।","{how}! विकेट गिरा।","आउट! {how}। बड़ा मौका।","मिल गया! {how}।","{how}! क्या विकेट।"],
+ "wide":["वाइड! एक अतिरिक्त रन, गेंद फिर।","वाइड, एक रन और गेंद दोबारा।","अंपायर ने वाइड दिया, एक रन।","वाइड! फ्री रन मिला।","गेंद बहुत बाहर, वाइड।","वाइड! एक रन, अगली गेंद।","वाइड बॉल, एक अतिरिक्त रन।","बल्लेबाज़ को फ्री रन।","लेग साइड से बाहर, वाइड।","अंपायर का हाथ उठा: वाइड।"],
+ "noball":["नो बॉल, {reason}! एक अतिरिक्त रन, गेंद दोबारा।","नो बॉल: {reason}। एक रन और दोबारा गेंद।","{reason}: नो बॉल! एक अतिरिक्त रन।","अंपायर ने नो बॉल दिया, {reason}।","नो बॉल! {reason}। एक रन जुड़ा।","नो बॉल, {reason}। एक रन और गेंद दोबारा।","नो बॉल! अब फ्री हिट।","{reason}, नो बॉल। एक अतिरिक्त रन।","नो बॉल कॉल: {reason}।","अंपायर बोला नो बॉल, {reason}।"],
+ "bowlWkt":["आउट! {how}। आपको विकेट मिला।","विकेट! {how}। बढ़िया गेंद।","मिल गया! {how}। आपका विकेट।","आउट! {how}। बड़ी सफलता।","विकेट! {how}। शानदार गेंदबाज़ी।","आउट! {how}। कमाल की डिलीवरी।","{how}! आपके नाम विकेट।","आउट! {how}। शानदार गेंद।","गया! {how}। बड़ा विकेट।","आउट! {how}। क्या गेंद!"],
+ "bowl0":["डॉट बॉल, बढ़िया गेंदबाज़ी।","रन नहीं, टाइट गेंद।","बच गया, डॉट बॉल।","रक्षात्मक खेल, कोई रन नहीं।","अच्छी गेंद, डॉट।","फील्डर के पास, डॉट बॉल।","कोई रन नहीं। बढ़िया लाइन।","डॉट बॉल, दबाव बना।","डॉट बॉल, शानदार।","रन नहीं, गेंदबाज़ ऊपर।"],
+ "bowl1":["एक रन दिया।","सिंगल लिया गया।","आपकी गेंद पर एक रन।","एक रन, अच्छी दौड़।","सिंगल, बढ़िया फील्डिंग।","उन्होंने एक रन लिया।","एक रन, आसान सिंगल।","एक रन गया।","सिंगल, तेज़ दौड़।","एक रन इस गेंद पर।"],
+ "bowl2":["दो रन दिए।","जोड़ी बन गई।","दो रन, अच्छा शॉट।","आपकी गेंद पर दो रन।","दो रन लिए गए।","गैप में दो रन।","दो रन, बढ़िया जगह।","जोड़ी ली गई।","दो रन, अच्छी दौड़।","दो रन इस गेंद पर।"],
+ "bowl3":["तीन रन दिए।","तीन रन लिए गए।","तीन रन, अच्छी दौड़।","आपकी गेंद पर तीन रन।","अच्छी जगह, तीन रन।","तीन रन, बढ़िया दौड़।","तीन रन, तेज़ दौड़।","तीन रन निकले।","तीन रन, शानदार प्रयास।","तीन रन इस गेंद पर।"],
+ "bowl4":["चौका दिया।","चार रन दिए।","यह चौका है।","आपकी गेंद पर चार रन।","चौका! अच्छा शॉट।","गैप से चार रन।","चौका! गेंद बाउंड्री पर।","चार रन, फील्डर बेबस।","चौका! शानदार शॉट।","चार रन इस गेंद पर।"],
+ "bowl5":["पाँच रन दिए।","पाँच रन लिए गए।","पाँच रन, अच्छी दौड़।","आपकी गेंद पर पाँच रन।","पाँच रन, बढ़िया दौड़।","पाँच रन, अच्छी जगह।","पाँच रन, फील्डर ने रोका।","पाँच रन निकले।","पाँच रन, तेज़ दौड़।","पाँच रन इस गेंद पर।"],
+ "bowl6":["छक्का दिया।","बड़ा छक्का! छह रन।","आपकी गेंद पर छह रन।","छक्का! बाउंड्री के पार।","छह रन दिए।","बड़ा शॉट, छह रन।","छक्का! गेंद स्टैंड में।","छह रन, ज़ोरदार हिट।","छक्का! बहुत दूर।","छह रन इस गेंद पर।"],
+ "score":["{overs} बाद स्कोर {runs} पर {wkts}।","{overs} बाद {runs} रन पर {wkts} विकेट।","{overs} खत्म, स्कोर {runs}/{wkts}।","स्कोर {runs} पर {wkts}, {overs} खेल चुके।","{overs} के बाद {runs} रन, {wkts} विकेट।","स्कोर {runs}/{wkts}, {overs} बाद।"],
+ "overEnd":["ओवर {over} खत्म। स्कोर {runs} पर {wkts}।","ओवर {over} पूरा। {runs} रन पर {wkts} विकेट।","यह रहा ओवर {over} का अंत। {runs} पर {wkts}।","ओवर {over} समाप्त। {runs} रन, {wkts} विकेट।","ओवर {over} के बाद {runs} पर {wkts}।"],
+ "fifty":["{name} के पचास रन पूरे! शानदार पारी।","पचास रन पूरे, {name} की बढ़िया बल्लेबाज़ी!","{name} ने पचास रन का आंकड़ा छुआ!","{name} के पचास! कमाल की पारी।","फिफ्टी फॉर {name}! बढ़िया खेल।"],
+ "hundred":["{name} का शतक! जबरदस्त पारी!","शतक पूरा, {name}! कमाल की बल्लेबाज़ी।","{name} ने शतक लगाया! अद्भुत पारी!","{name} के सौ रन पूरे! शानदार।"],
+ "team50":["टीम के पचास रन पूरे!","पचास रन हो गए टीम के।","टीम फिफ्टी पूरी! अच्छी शुरुआत।","बल्लेबाज़ी टीम के पचास रन।","टीम ने पचास रन का आंकड़ा छुआ।"],
+ "team100":["टीम के सौ रन पूरे! शानदार बल्लेबाज़ी।","टीम ने शतक पूरा किया!","टीम सौ के पार! बढ़िया खेल।","बल्लेबाज़ी टीम के सौ रन पूरे!"],
+ "death":["डेथ ओवर! अब हर रन जरूरी है।","{ballsLeft} गेंद बाकी। दबाव बढ़ रहा है!","डेथ ओवर में दबाव चरम पर है।","आखिरी ओवर, हर गेंद अहम।","{ballsLeft} गेंद बची हैं। कांटे की टक्कर!","डेथ ओवर का दबाव। स्कोर बढ़ रहा है।"],
+ "chase":["जीतने के लिए {ballsLeft} गेंद में {need} रन चाहिए।","{ballsLeft} गेंद में {need} रन बाकी।","चेज़ जारी: {ballsLeft} गेंद, {need} रन।","{need} रन चाहिए {ballsLeft} गेंद में।","{ballsLeft} गेंद बाकी, {need} रन का लक्ष्य।","अब {ballsLeft} गेंद में {need} रन निकालने हैं।"]
 };
 const commentaryLineLast={};
 function commentaryLine(kind,vars){
@@ -1868,6 +2036,54 @@ function commentaryLine(kind,vars){
  }
  commentaryLineLast[kind]=i;
  return pool[i].replace(/\{(\w+)\}/g,(m,k)=>vars&&vars[k]!=null?String(vars[k]):m);
+}
+/* v19: score-aware, milestone and death-over lines built around the outcome line. */
+function pallyOversStr(balls,lang){
+ const b=Math.max(0,Number(balls)||0),over=Math.floor(b/6),rem=b%6;
+ if(lang==="hi")return rem?(over+"."+rem+" ओवर"):(over+" ओवर");
+ return rem?(over+"."+rem+" overs"):(over+" over"+(over===1?"":"s"));
+}
+function pallyBallsLeft(ctx){const o=Number(ctx&&ctx.overs)||0;return Math.max(0,o*6-(Number(ctx&&ctx.balls)||0))}
+function pallyIsDeathOver(ctx){
+ const o=Number(ctx&&ctx.overs)||0;if(o<=0)return false;
+ const w=Math.max(1,Math.min(10,Math.round(o*0.2)));
+ const balls=Number(ctx&&ctx.balls)||0;
+ return balls>0&&Math.floor(balls/6)>=o-w;
+}
+function pallyBallContext(){
+ try{
+  if(typeof page!=="undefined"&&page==="bbl"){const s=bblGet();if(s&&s.score)return {runs:Number(s.score.runs)||0,wickets:Number(s.score.wickets)||0,balls:Number(s.score.balls)||0,overs:Number(s.overs)||20,target:s.target,innings:s.innings,mode:"bbl"}}
+  const inn=typeof currentInnings==="function"?currentInnings():null;
+  if(inn&&typeof match!=="undefined"&&match&&match.sides)return {runs:Number(inn.runs)||0,wickets:Number(inn.wickets)||0,balls:Number(inn.balls)||0,overs:Number(match.overs)||Number(matchSetupState.overs)||20,target:match.target,innings:match.innings,mode:"match"};
+ }catch(x){}
+ return null;
+}
+function pallyBallExtras(opts){
+ const o=opts||{},ctx=pallyBallContext();
+ if(!ctx)return {text:"",tags:[],kind:o.kind||""};
+ const lang=pallyLangCode(),parts=[],tags=[];
+ const boundary=!!o.boundary,wicket=!!o.wicket,overEnd=!!o.overEnd,illegal=!!o.illegal;
+ if(boundary||wicket||illegal){
+  parts.push(commentaryLine("score",{runs:ctx.runs,wkts:ctx.wickets,overs:pallyOversStr(ctx.balls,lang)}));tags.push("score");
+ }
+ const batName=o.batName||(lang==="hi"?"बल्लेबाज़":"Batter");
+ const batFifty=o.batRuns!=null&&o.batRuns>=50&&(o.prevBatRuns==null||o.prevBatRuns<50);
+ const batHundred=o.batRuns!=null&&o.batRuns>=100&&(o.prevBatRuns==null||o.prevBatRuns<100);
+ if(batFifty){parts.push(commentaryLine("fifty",{name:batName}));tags.push("fifty")}
+ if(batHundred){parts.push(commentaryLine("hundred",{name:batName}));tags.push("hundred")}
+ if(o.prevTotal!=null&&!batHundred&&!batFifty){
+  if(o.prevTotal<100&&ctx.runs>=100){parts.push(commentaryLine("team100",{}));tags.push("team100")}
+  else if(o.prevTotal<50&&ctx.runs>=50){parts.push(commentaryLine("team50",{}));tags.push("team50")}
+ }
+ if(overEnd){
+  const over=Math.floor(ctx.balls/6);
+  parts.push(commentaryLine("overEnd",{over,runs:ctx.runs,wkts:ctx.wickets}));tags.push("over");
+  if(pallyIsDeathOver(ctx)){parts.push(commentaryLine("death",{ballsLeft:pallyBallsLeft(ctx)}));tags.push("death")}
+  else if(ctx.target!=null&&ctx.runs<ctx.target&&pallyBallsLeft(ctx)>0){parts.push(commentaryLine("chase",{need:ctx.target-ctx.runs,ballsLeft:pallyBallsLeft(ctx)}));tags.push("chase")}
+ }else if(pallyIsDeathOver(ctx)&&(boundary||wicket)){
+  parts.push(commentaryLine("death",{ballsLeft:pallyBallsLeft(ctx)}));tags.push("death");
+ }
+ return {text:parts.filter(Boolean).join(" "),tags,kind:o.kind||""};
 }
 function withB1Note(line,b1,runs){
  const base=String(line||"").trim().replace(/[.!।]+$/,"");
@@ -2736,10 +2952,14 @@ function doPlayerShot(shotKey){
  const battingIndex=isTeamMode(matchSetupState.mode)?match.teamBatting.striker:null;
   inn.balls++;if(isTest())match.testBallsUsed++;
  match.playerBallsFaced++;
+ const prevTotal=inn.runs;
+ let voiceKind="0",voiceBoundary=false,voiceWicket=false,voicePrevBat=null,voiceBatRuns=null,voiceBatName="";
  if(res.out){
+  voiceKind="out";voiceWicket=true;
   inn.wickets++;
   match.playerWicketsLost=(Number(match.playerWicketsLost)||0)+1;
   const batterName=currentTeamBatter()?.name||"";
+  voiceBatName=batterName||(player&&player.name?player.name:"");
   if(isTeamMode(matchSetupState.mode)){recordTeamBattingBall(0,0,battingIndex,true);recordComputerBowlingBall(0,0,true);teamWicket();}
   let how=dismissalType();
   const canReviewOut=!!(reviewSnap&&match.reviews&&match.reviews.player>0);
@@ -2756,6 +2976,7 @@ function doPlayerShot(shotKey){
   const batterName=currentTeamBatter()?.name||"";
   const batterCategory=battingCategory()||"unknown";
   const b1=batterCategory==="B1";
+  const prevBatRuns=isTeamMode(matchSetupState.mode)?(teamBatterRecord(battingIndex)?.runs||0):(Number(match.playerBatRuns)||0);
   let runs=applyB1(res.r);
   inn.runs+=runs;
   match.playerBatRuns+=runs;
@@ -2764,6 +2985,11 @@ function doPlayerShot(shotKey){
   if(res.six){inn.sixes++;match.playerBatSixes++}
   const base=commentaryLine(res.six?"6":res.four?"4":String(res.r),{runs});
   match.text=(batterName?batterName+" ("+batterCategory+"): ":"")+withB1Note(base,runs!==res.r,runs)+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
+  voiceKind=res.six?"6":res.four?"4":String(res.r);
+  voiceBoundary=!!(res.four||res.six);
+  voicePrevBat=prevBatRuns;
+  voiceBatRuns=isTeamMode(matchSetupState.mode)?(teamBatterRecord(battingIndex)?.runs||0):(Number(match.playerBatRuns)||0);
+  voiceBatName=batterName||(player&&player.name?player.name:"");
   // Commentary names the physical shot (six/four); B1 bonus changes the score, not shot audio.
   // The live region always gets the outcome and the new score, even when a clip plays.
   const physical=res.r===0?"0 runs":res.r+" run"+(res.r===1?"":"s");
@@ -2779,6 +3005,12 @@ function doPlayerShot(shotKey){
   rotateStrikeIfNeeded(res.r);
  }
  if(isTeamMode(matchSetupState.mode)&&match.current==="player"&&inn.balls%6===0&&inn.wickets<wicketsLimit()&&!match.teamBatting?.awaitingBatter){teamOverEnds();match.text+=" "+match.onStrikeNote}
+ const chasing=match.innings>1&&match.target!=null;
+ const inningsEnds=inn.balls>=(match.superOver&&match.innings>=3?6:ballsLimit())||inn.wickets>=wicketsLimit()||(chasing&&inn.runs>=match.target);
+ const overEnd=!inningsEnds&&inn.balls>0&&inn.balls%6===0;
+ const extras=(typeof pallyBallExtras==="function")?pallyBallExtras({kind:voiceKind,boundary:voiceBoundary,wicket:voiceWicket,overEnd,prevTotal,prevBatRuns:voicePrevBat,batRuns:voiceBatRuns,batName:voiceBatName}):{text:"",tags:[],kind:voiceKind};
+ if(extras.text)match.text+=" "+extras.text;
+ if(typeof pallyCommVoiceSay==="function")try{pallyCommVoiceSay(match.text,{kind:voiceKind,extras:extras.tags})}catch(x){}
  afterBall();
 }
 function doPlayerBowl(deliveryKey){
@@ -2791,6 +3023,7 @@ function doPlayerBowl(deliveryKey){
  match.reviewOffer=null;
  let reviewSnap=null;try{if(match.reviews&&match.reviews.player>0)reviewSnap=JSON.stringify(match)}catch(x){}
  let inn=currentInnings();
+ const prevTotal=inn.runs;
  const opp=isTeamMode(matchSetupState.mode)?match.teamScore?.opponent:null;
  const strikerCat=opp&&opp.batters&&opp.batters[opp.striker]?(opp.batters[opp.striker].cat||""):"";
  let res=deliveryResult(deliveryKey,strikerCat);
@@ -2801,25 +3034,29 @@ function doPlayerBowl(deliveryKey){
  if(!illegal)match.playerBallsBowled++;
  if(isTeamMode(matchSetupState.mode))recordTeamBowlingBall(res);
  if(isTeamMode(matchSetupState.mode)&&match.teamBowling)match.teamBowling.freeHitPending=false;
+ let voiceKind="0",voiceBoundary=false,voiceWicket=false,voiceIllegal=false;
  if(illegal){
+  voiceKind=res.wd?"wide":"noball";voiceIllegal=true;
   inn.balls--;if(isTest())match.testBallsUsed--;
   const reason=res.wd?"wide":res.nbReason==="fulltoss"?"full toss without a bounce":res.nbReason==="high-b1"?"high bounce above the red line to a B1 batter":"illegal delivery";
   match.text=(res.wd?commentaryLine("wide"):commentaryLine("noball",{reason}))+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
   inn.runs+=1;match.playerRunsConceded+=1;match.aiExtras=(Number(match.aiExtras)||0)+1;
   if(res.nb)playClip("noball");
   match.bowlWicketStreak=0;
-  announce(match.text+" "+scoreNow(),true);
   try{pallyGroundEvent(res.wd?"wide":"noball")}catch(x){}
   if(res.nb){try{const fh=setTimeout(()=>{try{if(match&&!match.done)pallyGroundEvent("freehit")}catch(x){}},1100);if(fh&&typeof fh.unref==="function")fh.unref()}catch(x){}}
  }else if(res.wkt){
+  voiceKind="out";voiceWicket=true;
   match.aiBallsFaced=(Number(match.aiBallsFaced)||0)+1;
   inn.wickets++;match.playerBowlWickets++;match.bowlWicketStreak++;
   let how=dismissalType();
   match.text=commentaryLine("bowlWkt",{how})+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
-  playClip("out",how);announce(match.text+" "+scoreNow(),true);pushLog(how+". AI wicket "+inn.wickets+"/"+wicketsLimit());
+  playClip("out",how);pushLog(how+". AI wicket "+inn.wickets+"/"+wicketsLimit());
   try{pallyGroundEvent("out");pallySfxFielder("howzat",0.05)}catch(x){}
   if(match.bowlWicketStreak>=3){player.hatTricks++;match.bowlWicketStreak=0;match.text+=" HAT-TRICK!";announce("Hat-trick!",true)}
  }else{
+  voiceKind=res.r===6?"6":res.r===4?"4":String(res.r);
+  voiceBoundary=res.r===4||res.r===6;
   match.aiBallsFaced=(Number(match.aiBallsFaced)||0)+1;
   match.aiBatRuns=(Number(match.aiBatRuns)||0)+res.r;
   inn.runs+=res.r;match.playerRunsConceded+=res.r;
@@ -2830,11 +3067,16 @@ function doPlayerBowl(deliveryKey){
   if(canAppeal)match.reviewOffer={kind:"appeal",how:appealHow,snapshot:reviewSnap,reviewer:"player"};
   match.text=commentaryLine("bowl"+String(res.r),{runs:res.r})+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"")+(canAppeal?(pallyLangCode()==="hi"?" अंपायर ने नॉट आउट दिया। रिव्यू उपलब्ध है।":" Umpire said not out. Review available."):"");
   playClip(res.r===6?"6":res.r===4?"4":String(res.r));
-  announce(match.text+" "+scoreNow(),true);
   match.bowlWicketStreak=0;
   try{pallyGroundEvent(res.r===0?"wellfielded":[1,2,3].includes(res.r)?"run":res.r===4?"four":res.r===6?"six":"run")}catch(x){}
  }
- speak(match.text);
+ const chasing=match.innings>1&&match.target!=null;
+ const inningsEnds=inn.balls>=(match.superOver&&match.innings>=3?6:ballsLimit())||inn.wickets>=wicketsLimit()||(chasing&&inn.runs>=match.target);
+ const overEnd=!illegal&&!inningsEnds&&inn.balls>0&&inn.balls%6===0;
+ const extras=(typeof pallyBallExtras==="function")?pallyBallExtras({kind:voiceKind,boundary:voiceBoundary,wicket:voiceWicket,illegal:voiceIllegal,overEnd,prevTotal}):{text:"",tags:[],kind:voiceKind};
+ if(extras.text)match.text+=" "+extras.text;
+ announce(match.text+" "+scoreNow(),true);
+ if(typeof pallyCommentate==="function")try{pallyCommentate(match.text,{kind:voiceKind,extras:extras.tags})}catch(x){}
  pushLog(match.text);
  afterBall();
 }
@@ -3897,6 +4139,8 @@ function settingsScreen(){
  let packOptions=Object.entries(MANIFEST).map(([id,p])=>'<option value="'+id+'" '+(player.settings.commentator===id?"selected":"")+'>'+e(p.label)+'</option>').join("");
  return topBar()+nav()+'<div class="screen"><h1>⚙️ Settings</h1><div class="form">'
  +'<label><input id="tts" type="checkbox" '+(player.settings.tts?"checked":"")+'> Text-to-speech</label>'
+ +'<label><input id="commVoice" type="checkbox" '+(player.settings.commentaryVoice!==false?"checked":"")+'> Spoken commentary voice (phone TTS commentary lines)</label>'
+ +'<label><input id="myVoice" type="checkbox" '+(player.settings.myVoice?"checked":"")+'> My commentary voice (sounds/voice/&lt;lang&gt;/&lt;clip&gt;.mp3 clips if present)</label>'
  +'<label><input id="com" type="checkbox" '+(player.settings.commentary?"checked":"")+'> Match commentary audio</label>'
  +'<label><input id="sfx" type="checkbox" '+(player.settings.sfx?"checked":"")+'> Sound effects</label>'
  +'<label><input id="nsound" type="checkbox" '+(player.settings.newSound!==false?"checked":"")+'> Naya sound (procedural stereo ball sounds and background music)</label>'
@@ -5632,29 +5876,41 @@ function bblShot(shotKey){
  const res=playerBats(shotKey);
  const lineKey=typeof pallyLineForShot==="function"?pallyLineForShot(shotKey):"straight";
  if(typeof pallyBallSounds==="function")pallyBallSounds({line:lineKey,out:!!res.out,runs:res.r||0,four:!!res.four,six:!!res.six});
+ const prevTotal=s.score.runs;
+ const prevBatRuns=s.batRuns[s.striker]||0;
  s.score.balls++;s.batBalls[s.striker]=(s.batBalls[s.striker]||0)+1;
- let out=false;
+ let out=false,voiceKind="0",voiceBoundary=false,voiceWicket=false,voiceBatRuns=null;
  if(res.out){
-  out=true;s.score.wickets++;s.out.push(s.striker);
+  out=true;voiceKind="out";voiceWicket=true;
+  s.score.wickets++;s.out.push(s.striker);
   const how=dismissalType();
   s.text=bblLine("out",{how})+" "+bat.name+" is out for "+s.batRuns[s.striker]+". Score "+s.score.runs+"/"+s.score.wickets+"."+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
   s.striker=null;
   bblLog(s,how+". Wicket "+s.score.wickets+"/10, "+bat.name+" out");
-  playClip("out",how);speak(s.text);
+  playClip("out",how);
   try{pallyGroundEvent("out");pallySfxFielder("howzat",0.05)}catch(x){}
  }else{
   let runs=res.r;
   if(bat.cat==="B1"&&runs>0)runs*=2;
   s.score.runs+=runs;s.batRuns[s.striker]=(s.batRuns[s.striker]||0)+runs;
+  voiceKind=res.six?"6":res.four?"4":String(res.r);
+  voiceBoundary=!!(res.four||res.six);
+  voiceBatRuns=s.batRuns[s.striker];
   if(res.four)s.score.fours++;if(res.six)s.score.sixes++;
   const base=bblLine(res.six?"6":res.four?"4":String(res.r),{runs:res.r});
   s.text=bblB1(base,runs!==res.r,runs)+" "+bat.name+" "+s.batRuns[s.striker]+" ("+s.batBalls[s.striker]+"b). Score "+s.score.runs+"/"+s.score.wickets+"."+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
   if([1,3,5].includes(res.r)&&s.nonStriker!=null){const t=s.striker;s.striker=s.nonStriker;s.nonStriker=t;}
   bblLog(s,(res.six?"six":res.four?"four":runs+" runs")+", "+bat.name+" — "+s.score.runs+"/"+s.score.wickets);
   playImpact();
-  playClip(res.six?"6":res.four?"4":String(res.r),null,()=>speak(s.text));speak(s.text);
+  playClip(res.six?"6":res.four?"4":String(res.r),null);
   try{pallyGroundEvent(res.r===0?(Math.random()<0.4?"wellfielded":"mine"):[1,2,3].includes(res.r)?"run":res.r===4?"four":res.r===6?"six":"run")}catch(x){}
  }
+ const totalBalls=s.overs*6;
+ const inningsEnds=s.score.wickets>=10||s.score.balls>=totalBalls||(s.target!=null&&s.score.runs>=s.target);
+ const overEnd=!inningsEnds&&s.score.balls>0&&s.score.balls%6===0;
+ const extras=(typeof pallyBallExtras==="function")?pallyBallExtras({kind:voiceKind,boundary:voiceBoundary,wicket:voiceWicket,overEnd,prevTotal,prevBatRuns,batRuns:voiceBatRuns,batName:bat.name}):{text:"",tags:[],kind:voiceKind};
+ if(extras.text)s.text+=" "+extras.text;
+ if(typeof pallyCommentate==="function")try{pallyCommentate(s.text,{kind:voiceKind,extras:extras.tags})}catch(x){}
  bblAfterBall(s,out);
 }
 function bblDeliver(deliveryKey){
@@ -5667,43 +5923,59 @@ function bblDeliver(deliveryKey){
  const lineKey=typeof pallyLineForDelivery==="function"?pallyLineForDelivery(deliveryKey):"straight";
  const illegal=!!(res.nb||res.wd);
  if(typeof pallyBallSounds==="function")pallyBallSounds({line:lineKey,length:deliveryKey,fresh:true,out:!!res.wkt,runs:res.r||0,four:res.r===4,six:res.r===6,illegal});
+ const prevTotal=s.score.runs;
  if(illegal){
   s.score.runs+=1;s.bowlerRuns[s.bowlerIdx]=(s.bowlerRuns[s.bowlerIdx]||0)+1;
   if(res.nb)s.bowlerNoBalls[s.bowlerIdx]=(s.bowlerNoBalls[s.bowlerIdx]||0)+1;
   if(res.wd)s.bowlerWides[s.bowlerIdx]=(s.bowlerWides[s.bowlerIdx]||0)+1;
   const why=res.wd?"Wide":res.nbReason==="fulltoss"?"No ball, full toss without a bounce":res.nbReason==="high-b1"?"No ball, high bounce above the red line to a B1 batter":"No ball";
   const reason=res.wd?"wide":res.nbReason==="fulltoss"?"full toss without a bounce":res.nbReason==="high-b1"?"high bounce above the red line to a B1 batter":"illegal delivery";
+  const illegalKind=res.wd?"wide":"noball";
   s.text=(res.wd?bblLine("wide"):bblLine("noball",{reason}))+" Score "+s.score.runs+"/"+s.score.wickets+"."+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
   bblLog(s,why+", 1 extra run");
-  if(res.nb)playClip("noball",null,()=>speak(s.text));speak(s.text);
+  const extras=(typeof pallyBallExtras==="function")?pallyBallExtras({kind:illegalKind,illegal:true,prevTotal}):{text:"",tags:[],kind:illegalKind};
+  if(extras.text)s.text+=" "+extras.text;
+  if(res.nb)playClip("noball",null);
   try{pallyGroundEvent(res.wd?"wide":"noball")}catch(x){}
+  if(typeof pallyCommentate==="function")try{pallyCommentate(s.text,{kind:illegalKind,extras:extras.tags})}catch(x){}
   bblSet(s);render();announce(s.text,true);return;
  }
- let out=false;
+ let out=false,voiceKind="0",voiceBoundary=false,voiceWicket=false,voiceBatRuns=null;
+ const prevBatRuns=s.batRuns[s.striker]||0;
  s.score.balls++;s.bowlerBalls[s.bowlerIdx]=(s.bowlerBalls[s.bowlerIdx]||0)+1;
  s.batBalls[s.striker]=(s.batBalls[s.striker]||0)+1;
  if(res.wkt){
-  out=true;s.score.wickets++;s.out.push(s.striker);
+  out=true;voiceKind="out";voiceWicket=true;
+  s.score.wickets++;s.out.push(s.striker);
   s.bowlerWkts[s.bowlerIdx]=(s.bowlerWkts[s.bowlerIdx]||0)+1;
   const how=dismissalType();
   s.text=bblLine("bowlWkt",{how})+" "+bw.name+" takes the wicket of "+bat.name+". Score "+s.score.runs+"/"+s.score.wickets+"."+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
   s.striker=null;
   bblLog(s,how+". Wicket "+s.score.wickets+"/10, "+bat.name+" out");
-  playClip("out",how,null,()=>speak(s.text));speak(s.text);
+  playClip("out",how);
   try{pallyGroundEvent("out");pallySfxFielder("howzat",0.05)}catch(x){}
  }else{
   let runs=res.r;
   if(bat.cat==="B1"&&runs>0)runs*=2;
   s.score.runs+=runs;s.bowlerRuns[s.bowlerIdx]=(s.bowlerRuns[s.bowlerIdx]||0)+runs;
   s.batRuns[s.striker]=(s.batRuns[s.striker]||0)+runs;
+  voiceKind=res.r===6?"6":res.r===4?"4":String(res.r);
+  voiceBoundary=res.r===4||res.r===6;
+  voiceBatRuns=s.batRuns[s.striker];
   if(res.r===4)s.score.fours++;if(res.r===6)s.score.sixes++;
   const base=bblLine("bowl"+String(res.r),{runs:res.r});
   s.text=bblB1(base,runs!==res.r,runs)+" "+bat.name+" "+s.batRuns[s.striker]+" ("+s.batBalls[s.striker]+"b). Score "+s.score.runs+"/"+s.score.wickets+"."+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
   if(res.r%2===1&&s.nonStriker!=null){const t=s.striker;s.striker=s.nonStriker;s.nonStriker=t;}
   bblLog(s,(res.r===6?"six":res.r===4?"four":runs+" runs")+", "+bat.name+" — "+s.score.runs+"/"+s.score.wickets);
-  playClip(res.r===6?"6":res.r===4?"4":String(res.r),null,()=>speak(s.text));speak(s.text);
+  playClip(res.r===6?"6":res.r===4?"4":String(res.r),null);
   try{pallyGroundEvent(res.r===0?"wellfielded":[1,2,3].includes(res.r)?"run":res.r===4?"four":res.r===6?"six":"run")}catch(x){}
  }
+ const totalBalls=s.overs*6;
+ const inningsEnds=s.score.wickets>=10||s.score.balls>=totalBalls||(s.target!=null&&s.score.runs>=s.target);
+ const overEnd=!inningsEnds&&s.score.balls>0&&s.score.balls%6===0;
+ const extras=(typeof pallyBallExtras==="function")?pallyBallExtras({kind:voiceKind,boundary:voiceBoundary,wicket:voiceWicket,overEnd,prevTotal,prevBatRuns,batRuns:voiceBatRuns,batName:bat.name}):{text:"",tags:[],kind:voiceKind};
+ if(extras.text)s.text+=" "+extras.text;
+ if(typeof pallyCommentate==="function")try{pallyCommentate(s.text,{kind:voiceKind,extras:extras.tags})}catch(x){}
  bblAfterBall(s,out);
 }
 function bblInningsSnapshot(s){
@@ -6376,6 +6648,8 @@ function simpleSettingsScreen(){
  +'<option value="hindi"'+(simpleGroundLang()==="hindi"?' selected':'')+'>Hindi</option>'
  +'</select></label>'
  +'<label class="s-toggle"><input id="s_tts" type="checkbox" '+(player.settings.tts?'checked':'')+'> Voice announcement (TTS) on</label>'
+ +'<label class="s-toggle"><input id="s_commvoice" type="checkbox" '+(player.settings.commentaryVoice!==false?'checked':'')+'> Commentary voice on (phone voice speaks the commentary lines)</label>'
+ +'<label class="s-toggle"><input id="s_myvoice" type="checkbox" '+(player.settings.myVoice?'checked':'')+'> My commentary voice (own clips in sounds/voice/ if present)</label>'
  +'<p><button type="button" class="secondary" id="openSoundLevels" style="width:100%;min-height:52px" data-p="soundLevels">Sound levels (Ball, Impact, Feet, Umpire, Field, Ground, Crowd, Music, Voice)</button></p>'
  +'<button id="saveSimpleSettings" style="width:100%;min-height:56px;font-size:18px">Save</button>'
  +'<p><button type="button" class="secondary" style="width:100%;min-height:52px" data-p="home">Home</button></p></div>';
@@ -6402,11 +6676,13 @@ function saveSoundLevels(){
 }
 function saveSimpleSettings(){
  const sndEl=document.getElementById("s_sound"),ttsEl=document.getElementById("s_tts"),nsEl=document.getElementById("s_newsound"),lvlEl=document.getElementById("s_bgmlevel"),langEl=document.getElementById("s_lang");
+ const cvEl=document.getElementById("s_commvoice"),mvEl=document.getElementById("s_myvoice");
  const snd=!!(sndEl&&sndEl.checked);
  const tts=!!(ttsEl&&ttsEl.checked);
  const ns=nsEl?!!nsEl.checked:player.settings.newSound!==false;
  const lvl=lvlEl&&lvlEl.value?String(lvlEl.value):simpleMusicLevel();
  player.settings.commentary=snd;player.settings.sfx=snd;player.settings.tts=tts;player.settings.newSound=ns;
+ player.settings.commentaryVoice=cvEl?!!cvEl.checked:player.settings.commentaryVoice!==false;player.settings.myVoice=mvEl?!!mvEl.checked:!!player.settings.myVoice;
  player.settings.bgm=snd&&lvl!=="off";
  if(lvl==="low")player.settings.bgmVolume=0.2;
  else if(lvl==="medium")player.settings.bgmVolume=0.4;
@@ -6419,7 +6695,7 @@ function saveSimpleSettings(){
  saveLocal();
  syncBgm();
  msg="Settings saved.";
- announce("Settings saved. Sound "+(snd?"on":"off")+", Naya sound "+(ns?"on":"off")+", background music "+lvl+", voice announcement "+(tts?"on":"off")+".",true);
+ announce("Settings saved. Sound "+(snd?"on":"off")+", Naya sound "+(ns?"on":"off")+", background music "+lvl+", voice announcement "+(tts?"on":"off")+", commentary voice "+(player.settings.commentaryVoice?"on":"off")+(player.settings.myVoice?", my commentary voice clips on":"")+".",true);
  pushCloud();
  render();
 }
@@ -6897,6 +7173,8 @@ function bind(){
  let saveSet=document.getElementById("saveSet");
  if(saveSet)saveSet.onclick=async()=>{
   player.settings.tts=document.getElementById("tts").checked;
+  const cvAdv=document.getElementById("commVoice");if(cvAdv)player.settings.commentaryVoice=!!cvAdv.checked;
+  const mvAdv=document.getElementById("myVoice");if(mvAdv)player.settings.myVoice=!!mvAdv.checked;
   player.settings.commentary=document.getElementById("com").checked;
   player.settings.sfx=document.getElementById("sfx").checked;
   const nsoundEl=document.getElementById("nsound");if(nsoundEl)player.settings.newSound=!!nsoundEl.checked;
