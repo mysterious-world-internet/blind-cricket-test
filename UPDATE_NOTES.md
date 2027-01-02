@@ -1,3 +1,65 @@
+# Blind Cricket test site update (2 Jan 2027, v21)
+
+Files: `index.html` (guest build, no sign-in, no network calls), `sw.js` (cache VERSION v20 -> v21), `UPDATE_NOTES.md`.
+Commit message: "v21: richer procedural sound design".
+`sounds/` folder bilkul waisa hi hai (koi nayi file nahi, kuch delete nahi); saare naye sounds pehle ki tarah Web Audio code se bante hain.
+
+## v21 me kya badla
+
+### 1. Ball: hawa me, pitch par, aur roll
+- **Ball-in-air whoosh**: har delivery me ball ke hawa me aane ki halki whoosh ab release se bounce tak dheere-dheere upar uthti hai (gain aur filter dono rise karte hain) — jaise ball paas aa rahi ho. Iski pitch delivery ki raftaar se badalti hai: skid tez (upar pitch), loop dheema (neeche pitch), bounce/high/fulltoss beech me.
+- **Pitch surface variation**: har match ko ek surface milta hai (hard batting-friendly / green / slow) match id se tay; uske hisaab se bounce ki pitch, noise aur decay thoda badalta hai, aur har ball par chhota random jitter bhi lagta hai — isliye lagatar do bounce bilkul same nahi lagte.
+- **Rolling sound**: pitch par bounce ke baad ek halki rolling awaaz aati hai (wide par nahi), jo ball ke bat tak aane tak chalti hai.
+
+### 2. Bat: shot ke hisaab se impact
+- **Defensive (0 runs)** = dull tap (neeche pitch, kam high click, chhota).
+- **Drive (1/2/3 runs aur off-side 4)** = crisp crack (tez blade click + high noise).
+- **Pull/hook/heavy (leg-side 4, 5, 6)** = heavier thock (zyada wooden body, lamba low thump).
+- Har hit ki pitch, level aur timing me halka random variation hai taaki koi do hit bilkul identical na lagein. Solo aur BBL dono me shot key pass hoti hai.
+
+### 3. Feet: run-up aur fielder steps
+- **Bowler run-up**: har delivery cue me release se pehle 4 chhote run-up footsteps hain, phir release, air whoosh, bounce, roll. (Pehle wala negative offset run-up theek hua — ab aawaz sach me release se pehle aati hai.)
+- **Short fielder steps**: fielder shout se pehle 2 halke steps, aur 1-3 run ya boundary par fielder ki chhoti daud ke steps.
+- Sab kuch existing **Feet** level slider se juda hai (volume 0 = chup).
+
+### 4. Umpire: pehle whistle/tone signature, phir bol kar call
+- Out / Not out / Wide / No ball / Free hit (aur third umpire call) se pehle ab ek chhota subtle signature bajta hai, har call ka apna:
+  - Out: upar uthti hui whistle phir do mazboot notes
+  - Not out: ek neeche wali halki whistle phir shaant falling notes
+  - Wide: do chhoti high peeps
+  - No ball: beech ka tone + rising step
+  - Free hit: chamakti rising whistle
+- Spoken TTS call signature ke khatam hone ke baad (~0.3s) bolti hai, taaki dono ek saath na milen. Signature **Umpire** level se juda hai.
+
+### 5. Crowd: ~2 second natural roar
+- Four / six / wicket par crowd roar ab dheere se upar uthta hai (build ~0.55s) aur phir ~1.4s me neeche girta hai — kul lagbhag 2 second, teen layers me (murmur, roar, low rumble). Ambience ka swell bhi wahi build-fade curve use karta hai; base level pehle jaisa hi hai (commentary se neeche).
+
+### 6. Baaki sab waisa hi
+- Saari settings waisi hi: **Sound levels** (9 sliders), **Ground sounds language**, Commentary clips English (saare 241 clips ka v20 rotation bilkul unchanged), **Commentary voice** toggle default off, background music Low/Off/On.
+- Review (DRS), tournament, Top Performers, save/resume, downloads sab unchanged.
+- `sw.js` VERSION v20 -> v21 (nayi cache, purani cache activate par delete).
+- `index.html` v21 app se rebuild.
+
+## Test karne ki list (v21, short)
+- Match khelo, sound on rakho: har ball par pehle bowler ke run-up ke steps, phir ball ki hawa wali whoosh, pitch par bounce + halki roll — aur shot ke hisaab se bat ki awaaz (0 = halki tap, 4 = crisp, 6/leg-side 4 = bhaari thock).
+- Wide/no ball/out par pehle umpire ka chhota whistle signature, phir "Wide ball!"/"Out!" bol kar aaye.
+- Four ya six maro: crowd ~2 second me dheere upar uthe aur neeche gire.
+- Settings -> Sound levels: Feet 0 karo to run-up/fielder steps chup; Umpire 0 karo to umpire signature chup; Crowd 0 karo to roar chup.
+
+## Limitations (v21)
+- Asli phone speaker par loudness/clarity aur TTS voice availability headless test se verify nahi hui (Web Audio stub tests).
+- Surface (hard/green/slow) match id se tay hoti hai, screen par alag se nahi dikhti; har ball par thoda jitter hota hai.
+- Umpire call ka spoken TTS signature ke baad ~0.3s late shuru hota hai — ye jaan-boojh kar hai taaki signature pehle sunai de.
+- Rolling sound wide par nahi aati; fulltoss par bhi halki roll hai kyunki ball pitch par lagti hai.
+
+## Tests (v21)
+- `node --check`: app_v21.js, index.html ka script aur sw.js pass.
+- v20 test set v21 ke liye adapted (VERSION v21, shot key wala BBL sound string, surface-varied bounce pitch range, umpire TTS delay ke liye awaited waits) aur sab pass.
+- Naya `test_v21_new.mjs`: air whoosh rising freq + pace shift, surface pitch variation + per-ball jitter, roll (wide par nahi), bat profiles (tap/crack/thock) + randomness, run-up steps before release + fielder steps with Feet level, umpire signature + TTS delay, crowd swell ~2s build/fade, settings + v20 rotation unchanged, VERSION v21 aur notes.
+- Real phone pe audio/TalkBack test nahi hua.
+
+---
+
 # Blind Cricket test site update (2 Jan 2027, v20)
 
 Files: `index.html` (guest build, no sign-in, no network calls), `sw.js` (cache VERSION v19 -> v20), `UPDATE_NOTES.md`.

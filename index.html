@@ -1094,7 +1094,7 @@ function pallyGroundLangCode(){
   return pallyLangCode();
  }catch(x){return "en"}
 }
-const pallyAudioState={contexts:0,panMode:"none",fallback:false,calls:{bounce:0,bat:0,wickets:0,crowd:0,line:0,delivery:0,feet:0,umpire:0,field:0,ground:0},lastLine:"straight",lastPan:0,lastLength:"bounce",lastDeliveryLength:"bounce",musicStarted:0,musicStopped:0,musicPlaying:false,musicTune:"v15",crowdAmbience:0,crowdSwings:0,crowdBoost:0,lastUmpire:"",lastFielder:""};
+const pallyAudioState={contexts:0,panMode:"none",fallback:false,calls:{bounce:0,bat:0,wickets:0,crowd:0,line:0,delivery:0,feet:0,umpire:0,field:0,ground:0,air:0,roll:0},lastLine:"straight",lastPan:0,lastLength:"bounce",lastDeliveryLength:"bounce",lastPace:1,lastSurface:"green",lastBatShot:"drive",lastUmpSig:"",lastCrowdSwell:0,musicStarted:0,musicStopped:0,musicPlaying:false,musicTune:"v15",crowdAmbience:0,crowdSwings:0,crowdBoost:0,lastUmpire:"",lastFielder:""};
 const pallyAudio={ctx:null,unavailable:false,noise:null,noiseCtx:null,crowdNoise:null,crowdNoiseCtx:null};
 function pallyAudioDebug(){const d=JSON.parse(JSON.stringify(pallyAudioState));try{d.ground=JSON.parse(JSON.stringify(pallyGroundState))}catch(x){}return d}
 function pallyAudioCtx(){
@@ -1217,37 +1217,135 @@ const PALLY_BOUNCE_LENGTHS={
  wide:{f0:140,f1:66,dur:0.14,peak:0.40,noise:260,noisePeak:0.12,when:0.02,second:0}
 };
 function pallyBounceLength(lengthKey){const k=String(lengthKey||"bounce");return PALLY_BOUNCE_LENGTHS[k]?k:"bounce"}
+/* v21: delivery pace (shifts the air whoosh pitch) and pitch surface
+   variation (hard batting-friendly pitch vs slow pitch). The surface comes
+   from the match so one match keeps one character, with a small random
+   variation on every ball. */
+const PALLY_DELIVERY_PACE={skid:1.35,bounce:1.0,high:1.12,loop:0.72,fulltoss:0.95,wide:0.82};
+function pallyDeliveryPace(lengthKey){const k=pallyBounceLength(lengthKey);return PALLY_DELIVERY_PACE[k]||1}
+const PALLY_SURFACES={hard:{pitch:1.10,noise:1.18,decay:0.86,roll:0.82},slow:{pitch:0.88,noise:0.82,decay:1.18,roll:1.32},green:{pitch:0.99,noise:1.0,decay:1.02,roll:1.05}};
+const PALLY_SURFACE_KEYS=["hard","green","slow"];
+function pallySurfaceSeed(){
+ try{
+  if(page==="match"&&match)return "m"+(match.id||0)+"|"+((matchSetupState&&matchSetupState.mode)||"");
+  if(page==="bbl"){const st=bblGet();if(st)return "b"+(st.fixtureNo||0)+"|"+(st.myTeam||"");}
+ }catch(x){}
+ return "default";
+}
+function pallySurfaceKey(){
+ const seed=pallySurfaceSeed();let h=0;
+ for(let i=0;i<seed.length;i++)h=(h*33+seed.charCodeAt(i))%9973;
+ return PALLY_SURFACE_KEYS[h%PALLY_SURFACE_KEYS.length];
+}
+function pallySurfaceProfile(){
+ const key=pallySurfaceKey(),surf=PALLY_SURFACES[key]||PALLY_SURFACES.green;
+ pallyAudioState.lastSurface=key;
+ return surf;
+}
 function pallySfxBounce(line,lengthKey,offset,scale){
  if(!pallyNewSoundOn())return false;
  const ctx=pallyAudioCtx();if(!ctx)return false;
  try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
  const pan=pallyLinePan(line),lk=pallyBounceLength(lengthKey),p=PALLY_BOUNCE_LENGTHS[lk];
+ const surf=pallySurfaceProfile();
+ // small per-ball variation so no two bounces are exactly the same
+ const jf=0.965+Math.random()*0.07,jd=0.95+Math.random()*0.1;
+ const f0=p.f0*surf.pitch*jf,f1=p.f1*surf.pitch*jf,dur=p.dur*surf.decay*jd,noise=p.noise*surf.pitch*surf.noise*jf;
  const t=(ctx.currentTime||0)+0.005+(offset||0)+p.when,lvl=pallyCatLevel("ball")*p.peak*(scale||1);
  pallyAudioState.calls.bounce++;pallyAudioState.lastLine=line;pallyAudioState.lastPan=pan;pallyAudioState.lastLength=lk;
- pallyTone(ctx,"sine",p.f0,t,p.dur,lvl,pan,p.f1);
- pallyTone(ctx,"triangle",p.f0*0.5,t,p.dur*0.8,lvl*0.45,pan,p.f1*0.6);
- pallyNoise(ctx,t,p.dur*0.5,p.noisePeak*pallyCatLevel("ball"),pan,"lowpass",p.noise,0.7);
+ pallyTone(ctx,"sine",f0,t,dur,lvl,pan,f1);
+ pallyTone(ctx,"triangle",f0*0.5,t,dur*0.8,lvl*0.45,pan,f1*0.6);
+ pallyNoise(ctx,t,dur*0.5,p.noisePeak*pallyCatLevel("ball")*surf.noise,pan,"lowpass",noise,0.7);
  // v17: a short surface click at impact makes the pitch contact clearer.
- pallyNoise(ctx,t,0.022,0.10*pallyCatLevel("ball"),pan,"bandpass",Math.max(900,Math.round(p.noise*3.2)),1.0);
+ pallyNoise(ctx,t,0.022,0.10*pallyCatLevel("ball"),pan,"bandpass",Math.max(900,Math.round(noise*3.2)),1.0);
  if(p.second){
-  pallyTone(ctx,"sine",p.f0*1.15,t+p.second,p.dur*0.7,lvl*0.7,pan,p.f1*1.2);
-  pallyNoise(ctx,t+p.second,p.dur*0.35,p.noisePeak*pallyCatLevel("ball")*0.7,pan,"bandpass",p.noise*1.4,0.8);
-  pallyNoise(ctx,t+p.second,0.018,0.07*pallyCatLevel("ball"),pan,"bandpass",Math.max(900,Math.round(p.noise*3.6)),1.1);
+  pallyTone(ctx,"sine",f0*1.15,t+p.second,dur*0.7,lvl*0.7,pan,f1*1.2);
+  pallyNoise(ctx,t+p.second,dur*0.35,p.noisePeak*pallyCatLevel("ball")*0.7*surf.noise,pan,"bandpass",noise*1.4,0.8);
+  pallyNoise(ctx,t+p.second,0.018,0.07*pallyCatLevel("ball"),pan,"bandpass",Math.max(900,Math.round(noise*3.6)),1.1);
  }
  return true;
 }
-function pallySfxBat(line,power,offset){
+/* v21: soft ball-in-air whoosh. The gain and filter rise as the ball nears
+   the bat, and the pitch follows the delivery pace (skid fast, loop slow). */
+function pallySfxAir(line,pace,offset,dur){
  if(!pallyNewSoundOn())return false;
  const ctx=pallyAudioCtx();if(!ctx)return false;
  try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
- const pan=pallyLinePan(line),t=(ctx.currentTime||0)+0.04+(offset||0),lvl=pallyCatLevel("impact")*0.8*(power||1);
- pallyAudioState.calls.bat++;pallyAudioState.lastLine=line;pallyAudioState.lastPan=pan;
- pallyNoise(ctx,t,0.075,0.30*lvl,pan,"bandpass",2300,1.1);
- pallyNoise(ctx,t,0.045,0.16*lvl,pan,"highpass",3800,0.7);
- // v17: crisp blade click + warm wooden body so the bat sounds less synthetic.
- pallyNoise(ctx,t,0.018,0.18*lvl,pan,"bandpass",3100,1.6);
- pallyTone(ctx,"triangle",430,t,0.06,0.16*lvl,pan,170);
- pallyTone(ctx,"sine",190,t,0.085,0.10*lvl,pan,110);
+ const pan=pallyLinePan(line),pc=Math.max(0.6,Math.min(1.5,Number(pace)||1)),lvl=pallyCatLevel("ball");
+ if(lvl<=0)return false;
+ const t=(ctx.currentTime||0)+0.005+(offset||0),d=Math.max(0.12,Math.min(0.34,Number(dur)||0.17));
+ pallyAudioState.calls.air=(pallyAudioState.calls.air||0)+1;pallyAudioState.lastPace=pc;
+ try{
+  const buf=pallyNoiseBuffer(ctx);if(!buf)return false;
+  const src=ctx.createBufferSource();src.buffer=buf;
+  const g=ctx.createGain();if(!g||!g.gain)return false;
+  const peak=Math.max(0.0001,0.085*lvl*(0.75+0.35*pc));
+  pallyParam(g.gain,"setValueAtTime",0.0001,t);
+  pallyParam(g.gain,"linearRampToValueAtTime",peak,t+d*0.85);
+  pallyParam(g.gain,"exponentialRampToValueAtTime",0.0001,t+d+0.03);
+  let node=src;
+  if(typeof ctx.createBiquadFilter==="function"){
+   const f=ctx.createBiquadFilter();f.type="bandpass";
+   const f0=380*pc,f1=1500*pc;
+   pallyParam(f.frequency,"setValueAtTime",f0,t);
+   pallyParam(f.frequency,"exponentialRampToValueAtTime",f1,t+d*0.9);
+   if(f.Q){try{f.Q.value=0.9}catch(x){}}
+   node.connect(f);node=f;
+  }
+  node.connect(g);pallyRoute(ctx,g,pan);
+  src.start(t);src.stop(t+d+0.07);
+ }catch(x){return false}
+ pallyTone(ctx,"sine",140*pc,t+0.01,d*0.85,0.045*lvl,pan,250*pc);
+ return true;
+}
+/* v21: a faint rolling sound after the ball pitches, until it reaches the bat. */
+function pallySfxRoll(line,offset,dur){
+ if(!pallyNewSoundOn())return false;
+ const ctx=pallyAudioCtx();if(!ctx)return false;
+ try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
+ const pan=pallyLinePan(line),lvl=pallyCatLevel("ball");
+ if(lvl<=0)return false;
+ const surf=pallySurfaceProfile();
+ const t=(ctx.currentTime||0)+0.005+(offset||0),d=Math.max(0.1,(Number(dur)||0.16)*surf.roll);
+ pallyAudioState.calls.roll=(pallyAudioState.calls.roll||0)+1;
+ pallyNoise(ctx,t,d,0.05*lvl,pan,"lowpass",300*surf.pitch,0.8);
+ pallyNoise(ctx,t+d*0.25,d*0.75,0.03*lvl,pan,"bandpass",520*surf.pitch,1.1);
+ return true;
+}
+/* v21: bat impact follows the shot type: defensive = dull tap, drive = crisp
+   crack, pull/hook = heavier thock. Pitch and level get a small random
+   variation per hit so no two hits sound identical. */
+const PALLY_BAT_PROFILES={
+ tap:{name:"defensive",noiseF:1050,q:0.8,dur:0.055,peak:0.24,clickF:1600,clickPeak:0.06,clickDur:0.02,toneF:270,toneEnd:150,toneDur:0.05,tonePeak:0.12,bodyF:150,bodyEnd:95,bodyDur:0.06,bodyPeak:0.07},
+ crack:{name:"drive",noiseF:2450,q:1.1,dur:0.075,peak:0.32,clickF:3200,clickPeak:0.19,clickDur:0.018,toneF:450,toneEnd:175,toneDur:0.055,tonePeak:0.16,bodyF:205,bodyEnd:115,bodyDur:0.085,bodyPeak:0.11},
+ thock:{name:"pull",noiseF:1650,q:0.85,dur:0.095,peak:0.36,clickF:2500,clickPeak:0.11,clickDur:0.02,toneF:330,toneEnd:110,toneDur:0.085,tonePeak:0.22,bodyF:165,bodyEnd:88,bodyDur:0.12,bodyPeak:0.20}
+};
+function pallyBatShotType(shotKey,line,opts){
+ const k=String(shotKey||"").toLowerCase(),ln=String(line||"straight");
+ if(k==="zero")return "tap";
+ if(k==="six"||k==="five")return "thock";
+ if(k==="four")return ln==="leg"?"thock":"crack";
+ if(k==="single"||k==="double"||k==="three")return "crack";
+ const o=opts||{};
+ if(o.six)return "thock";
+ if(o.four)return ln==="leg"?"thock":"crack";
+ if(opts&&Object.prototype.hasOwnProperty.call(opts,"runs")&&(o.runs||0)===0)return "tap";
+ return "crack";
+}
+function pallySfxBat(line,power,offset,shotKey,opts){
+ if(!pallyNewSoundOn())return false;
+ const ctx=pallyAudioCtx();if(!ctx)return false;
+ try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
+ const st=pallyBatShotType(shotKey,line,opts),base=PALLY_BAT_PROFILES[st]||PALLY_BAT_PROFILES.crack;
+ const fr=0.94+Math.random()*0.12,pr=0.9+Math.random()*0.2,tr=(Math.random()-0.5)*0.01;
+ const pan=pallyLinePan(line),t=(ctx.currentTime||0)+0.04+(offset||0)+tr,lvl=pallyCatLevel("impact")*0.8*(power||1)*pr;
+ pallyAudioState.calls.bat++;pallyAudioState.lastBatShot=st;pallyAudioState.lastLine=line;pallyAudioState.lastPan=pan;
+ pallyNoise(ctx,t,base.dur,base.peak*lvl,pan,"bandpass",base.noiseF*fr,base.q);
+ if(st==="crack")pallyNoise(ctx,t,0.045,0.16*lvl,pan,"highpass",3800*fr,0.7);
+ // crisp blade click + warm wooden body (duller on the defensive tap)
+ pallyNoise(ctx,t,base.clickDur||0.018,base.clickPeak*lvl,pan,"bandpass",base.clickF*fr,1.5);
+ pallyTone(ctx,"triangle",base.toneF*fr,t,base.toneDur,base.tonePeak*lvl,pan,base.toneEnd*fr);
+ pallyTone(ctx,"sine",base.bodyF*fr,t,base.bodyDur,base.bodyPeak*lvl,pan,base.bodyEnd*fr);
  return true;
 }
 function pallySfxWickets(line,offset){
@@ -1265,14 +1363,40 @@ function pallySfxWickets(line,offset){
  pallyTone(ctx,"triangle",700,t+0.12,0.05,0.10*lvl,pan,430);
  return true;
 }
+/* v21: a crowd roar with a natural build and fade over about two seconds.
+   pallyNoiseSwell ramps the gain up first (attack) and then lets it fall
+   away, instead of starting at full volume. */
+function pallyNoiseSwell(ctx,when,dur,peak,pan,filterType,freq,q,attack){
+ try{
+  const buf=pallyNoiseBuffer(ctx);if(!buf)return null;
+  const src=ctx.createBufferSource();src.buffer=buf;
+  const g=ctx.createGain();if(!g||!g.gain)return null;
+  const t=when||0,d=Math.max(0.1,Number(dur)||2),a=Math.max(0.05,Math.min(d*0.5,Number(attack)||0.45));
+  pallyParam(g.gain,"setValueAtTime",0.0001,t);
+  pallyParam(g.gain,"linearRampToValueAtTime",Math.max(0.0001,peak),t+a);
+  pallyParam(g.gain,"exponentialRampToValueAtTime",0.0001,t+d);
+  let node=src;
+  if(typeof ctx.createBiquadFilter==="function"){
+   const f=ctx.createBiquadFilter();f.type=filterType||"bandpass";
+   if(f.frequency){pallyParam(f.frequency,"setValueAtTime",freq||850,t);try{f.frequency.value=freq||850}catch(x){}}
+   if(f.Q&&q!=null){try{f.Q.value=q}catch(x){}}
+   node.connect(f);node=f;
+  }
+  node.connect(g);pallyRoute(ctx,g,pan);
+  src.start(t);src.stop(t+d+0.08);
+  return src;
+ }catch(x){return null}
+}
 function pallySfxCrowd(strength,offset){
  if(!pallyNewSoundOn())return false;
  const ctx=pallyAudioCtx();if(!ctx)return false;
  try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
  const t=(ctx.currentTime||0)+0.03+(offset||0),lvl=pallyCatLevel("crowd")*Math.max(0.2,Math.min(1,Number(strength)||0.7));
- pallyAudioState.calls.crowd++;
- pallyNoise(ctx,t,1.5,0.15*lvl,0,"bandpass",850,0.55);
- pallyNoise(ctx,t+0.12,1.3,0.08*lvl,0,"bandpass",1500,0.7);
+ const dur=1.75+0.25*Math.max(0.2,Math.min(1,Number(strength)||0.7));
+ pallyAudioState.calls.crowd++;pallyAudioState.lastCrowdSwell=Math.round(dur*1000);
+ pallyNoiseSwell(ctx,t,dur,0.15*lvl,0,"bandpass",850,0.55,0.55);
+ pallyNoiseSwell(ctx,t+0.10,dur*0.9,0.08*lvl,0,"bandpass",1500,0.7,0.4);
+ pallyNoiseSwell(ctx,t+0.05,dur*0.7,0.05*lvl,0,"lowpass",420,0.6,0.7);
  try{pallyCrowdSwell(strength)}catch(x){}
  return true;
 }
@@ -1288,18 +1412,29 @@ function pallySfxLineCall(line,offset){
  return true;
 }
 /* v16: the ball itself, bowled before the shot. One short cue per ball:
-   an air whoosh on release and one bounce on the pitch (the length picks the
-   bounce sound). It never repeats inside one delivery. */
+   one bounce on the pitch (the length picks the bounce sound). It never
+   repeats inside one delivery.
+   v21: the cue now has a short run-up (bowler footsteps before release),
+   a release puff, a ball-in-air whoosh rising as it nears (pitch shifts by
+   pace), the surface-varied bounce, and a faint roll after pitching. */
 function pallySfxDelivery(line,lengthKey,offset){
  if(!pallyNewSoundOn())return false;
  const ctx=pallyAudioCtx();if(!ctx)return false;
  try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
- const pan=pallyLinePan(line),lk=pallyBounceLength(lengthKey),off=offset||0,lvl=pallyCatLevel("ball");
- const t0=(ctx.currentTime||0)+0.005+off;
+ const pan=pallyLinePan(line),lk=pallyBounceLength(lengthKey),off=offset||0,lvl=pallyCatLevel("ball"),pace=pallyDeliveryPace(lk);
+ const tRel=(ctx.currentTime||0)+0.005+off+0.20;
  pallyAudioState.calls.delivery++;pallyAudioState.lastDeliveryLength=lk;pallyAudioState.lastLine=line;pallyAudioState.lastPan=pan;
- pallyNoise(ctx,t0,0.18,0.10*lvl,pan,"bandpass",700,0.8);
- pallyTone(ctx,"sine",110,t0,0.12,0.14*lvl,pan,64);
- pallySfxBounce(line,lk,off+0.10);
+ // v21: bowler run-up footsteps lead into the release (Feet level)
+ try{pallySfxSteps(pan,4,0.05,off,0.65)}catch(x){}
+ // release puff (v16/v17)
+ pallyNoise(ctx,tRel,0.18,0.10*lvl,pan,"bandpass",700,0.8);
+ pallyTone(ctx,"sine",110,tRel,0.12,0.14*lvl,pan,64);
+ // v21: ball in air, rising whoosh keyed to pace
+ pallySfxAir(line,pace,off+0.205,0.17);
+ // bounce on the pitch (surface varies inside pallySfxBounce)
+ pallySfxBounce(line,lk,off+0.38);
+ // v21: faint rolling sound after pitching (not on a wide)
+ if(lk!=="wide")pallySfxRoll(line,off+0.50,0.16);
  return true;
 }
 const pallyBall={lastCueKey:""};
@@ -1325,7 +1460,6 @@ function pallyMatchBallCue(){
   const key=pallyBallCueKey();if(!key||pallyBall.lastCueKey===key)return false;
   if(!pallyAudioCtx())return false;
   pallyBall.lastCueKey=key;
-  try{pallySfxSteps(0,4,0.085,-0.38,0.7)}catch(x){}
   return pallySfxDelivery("straight","bounce",0);
  }catch(x){return false}
 }
@@ -1339,13 +1473,17 @@ function pallyBallSounds(opts){
   // the shot/wicket/line sounds follow. When the batter has played a shot, the
   // ball was already cued on render and the shot never replays it.
   let hitAt=0.04;
-  if(o.fresh){try{pallySfxSteps(pallyLinePan(line),3,0.075,0,0.6)}catch(x){}pallySfxDelivery(line,o.length||"bounce",0);hitAt=0.34}
+  if(o.fresh){pallySfxDelivery(line,o.length||"bounce",0);hitAt=0.42}
   if(o.illegal){pallySfxLineCall(line,hitAt);pallyCrowdSwell(0.12);return true}
   pallySfxLineCall(line,hitAt);
   if(o.out){pallySfxWickets(line,hitAt);pallySfxCrowd(0.45)}
   else{
    const power=o.six?1.35:o.four?1.15:1;
-   pallySfxBat(line,power,hitAt);
+   pallySfxBat(line,power,hitAt,o.shot,{runs:o.runs||0,four:!!o.four,six:!!o.six});
+   // v21: short fielder steps while the ball is chased (Feet level)
+   const runs=Number(o.runs)||0;
+   if(runs>=1&&runs<=3)try{pallySfxSteps(pallyLinePan(line),2,0.085,hitAt+0.16,0.45)}catch(x){}
+   else if(o.six||o.four)try{pallySfxSteps(0.35,2,0.08,hitAt+0.14,0.40)}catch(x){}
    if(o.six||o.four)pallySfxCrowd(o.six?1:0.85);
   }
   return true;
@@ -1589,16 +1727,17 @@ function pallyStopCrowd(){
 function pallyCrowdSwell(strength){
  if(!pallyCrowd.playing)return false;
  const s=Math.max(0.1,Math.min(1,Number(strength)||0.6));
- pallyCrowd.swellUntil=Date.now()+1400;
+ // v21: build over ~0.55s, then fade back over ~1.4s (about 2s in all)
+ pallyCrowd.swellUntil=Date.now()+2200;
  pallyAudioState.crowdBoost++;
- pallyCrowdSetTarget(pallyCrowdBaseLevel()*(1+2.6*s),0.18);
+ pallyCrowdSetTarget(pallyCrowdBaseLevel()*(1+2.4*s),0.55);
  try{
-  const token=Date.now();
+  const token=pallyCrowd.swellUntil;
   const settle=()=>{
    if(!pallyCrowd.playing||token!==pallyCrowd.swellUntil)return;
-   pallyCrowdSetTarget(pallyCrowdBaseLevel()*(0.7+Math.random()*0.6),1.5);
+   pallyCrowdSetTarget(pallyCrowdBaseLevel()*(0.7+Math.random()*0.6),1.4);
   };
-  const h=setTimeout(settle,1500);
+  const h=setTimeout(settle,900);
   if(h&&typeof h.unref==="function")h.unref();
  }catch(x){}
  return true;
@@ -1689,6 +1828,14 @@ function pallySfxSteps(pan,count,interval,offset,scale){
  }
  return true;
 }
+/* v21: short fielder steps (2 quick, lighter steps before a chase or throw). */
+function pallySfxFielderSteps(pan,offset,scale){
+ return pallySfxSteps(Number(pan)||0,2,0.075,offset||0,(scale==null?0.42:scale));
+}
+/* v21: each umpire call starts with its own short subtle whistle/tone
+   signature (recognisable without words), then the spoken call follows. */
+const PALLY_UMPIRE_SIG={out:0.30,outThird:0.30,notout:0.26,notoutThird:0.26,wide:0.26,noball:0.30,freehit:0.30};
+function pallyUmpireSigDur(kind){const k=String(kind||"out");return PALLY_UMPIRE_SIG[k]!=null?PALLY_UMPIRE_SIG[k]:0.2}
 function pallySfxUmpire(kind,offset){
  if(!pallyNewSoundOn())return false;
  const ctx=pallyAudioCtx();if(!ctx)return false;
@@ -1696,23 +1843,36 @@ function pallySfxUmpire(kind,offset){
  const lvl=pallyCatLevel("umpire");
  if(lvl<=0)return false;
  const k=String(kind||"out"),t=(ctx.currentTime||0)+0.02+(offset||0);
- pallyAudioState.calls.umpire=(pallyAudioState.calls.umpire||0)+1;pallyAudioState.lastUmpire=k;
+ pallyAudioState.calls.umpire=(pallyAudioState.calls.umpire||0)+1;pallyAudioState.lastUmpire=k;pallyAudioState.lastUmpSig=k;
  if(k==="out"||k==="outThird"){
-  pallyTone(ctx,"triangle",660,t,0.10,0.20*lvl,0.15);
-  pallyTone(ctx,"triangle",880,t+0.09,0.14,0.18*lvl,0.15);
-  pallyNoise(ctx,t,0.06,0.12*lvl,0.15,"bandpass",1200,1.1);
+  // soft rising whistle, then the firm two-note out call
+  pallyTone(ctx,"sine",760,t,0.12,0.10*lvl,0.15,980);
+  pallyNoise(ctx,t,0.05,0.05*lvl,0.15,"bandpass",2100,2.0);
+  pallyTone(ctx,"triangle",660,t+0.15,0.10,0.20*lvl,0.15);
+  pallyTone(ctx,"triangle",880,t+0.24,0.14,0.18*lvl,0.15);
+  pallyNoise(ctx,t+0.15,0.06,0.12*lvl,0.15,"bandpass",1200,1.1);
  }else if(k==="notout"||k==="notoutThird"){
-  pallyTone(ctx,"sine",520,t,0.10,0.16*lvl,0);
-  pallyTone(ctx,"sine",390,t+0.1,0.15,0.15*lvl,0);
+  // one low soft whistle, then a calm falling answer
+  pallyTone(ctx,"sine",430,t,0.12,0.10*lvl,0,-400);
+  pallyNoise(ctx,t,0.05,0.04*lvl,0,"bandpass",1500,2.0);
+  pallyTone(ctx,"sine",520,t+0.14,0.10,0.16*lvl,0);
+  pallyTone(ctx,"sine",390,t+0.24,0.15,0.15*lvl,0);
  }else if(k==="wide"){
+  // two short high peeps (wide signal)
+  pallyTone(ctx,"sine",820,t,0.07,0.09*lvl,-0.4,820);
+  pallyTone(ctx,"sine",820,t+0.09,0.07,0.09*lvl,-0.4,820);
   pallyNoise(ctx,t,0.16,0.16*lvl,-0.4,"bandpass",1700,2.0);
-  pallyTone(ctx,"square",740,t,0.12,0.10*lvl,-0.4,700);
+  pallyTone(ctx,"square",740,t+0.16,0.12,0.10*lvl,-0.4,700);
  }else if(k==="noball"){
-  pallyTone(ctx,"square",520,t,0.10,0.12*lvl,-0.3,620);
-  pallyTone(ctx,"square",620,t+0.11,0.12,0.12*lvl,-0.3,520);
+  // one mid tone plus a rising step
+  pallyTone(ctx,"sine",560,t,0.12,0.09*lvl,-0.3,640);
+  pallyTone(ctx,"square",520,t+0.14,0.10,0.12*lvl,-0.3,620);
+  pallyTone(ctx,"square",620,t+0.25,0.12,0.12*lvl,-0.3,520);
  }else if(k==="freehit"){
-  pallyTone(ctx,"triangle",784,t,0.09,0.16*lvl,0);
-  pallyTone(ctx,"triangle",1046,t+0.09,0.14,0.16*lvl,0);
+  // bright rising whistle
+  pallyTone(ctx,"sine",660,t,0.14,0.10*lvl,0,990);
+  pallyTone(ctx,"triangle",784,t+0.16,0.09,0.16*lvl,0);
+  pallyTone(ctx,"triangle",1046,t+0.25,0.14,0.16*lvl,0);
  }else{
   pallyTone(ctx,"sine",600,t,0.09,0.14*lvl,0);
  }
@@ -1727,6 +1887,8 @@ function pallySfxFielder(kind,offset){
  const k=String(kind||"run"),t=(ctx.currentTime||0)+0.02+(offset||0);
  const pan=k==="four"||k==="throw"?0.45:k==="six"?0:k==="mine"?-0.4:0.15;
  pallyAudioState.calls.field=(pallyAudioState.calls.field||0)+1;pallyAudioState.lastFielder=k;
+ // v21: short fielder steps before the shout (Feet level)
+ try{pallySfxFielderSteps(pan,offset||0,0.38)}catch(x){}
  pallyNoise(ctx,t,0.08,0.14*lvl,pan,"bandpass",1200,2.2);
  if(k==="four"||k==="six")pallyTone(ctx,"triangle",620,t,0.09,0.12*lvl,pan,880);
  else if(k==="run"||k==="throw"||k==="mine")pallyTone(ctx,"sine",430,t,0.07,0.10*lvl,pan,520);
@@ -1740,7 +1902,16 @@ function pallyGroundEvent(kind,opts){
  pallyGroundState.lastKind=k;pallyGroundState.lastText=text;pallyGroundState.lastLang=lang;
  pallyGroundState.cues[k]=(pallyGroundState.cues[k]||0)+1;pallyGroundState.voice[cat]++;
  try{if(ump)pallySfxUmpire(k);else pallySfxFielder(k)}catch(x){}
- if(!opts||opts.say!==false)pallyGroundSay(text,lang,pallyCatVolume(cat));
+ const token=(pallyGroundState.sayToken=(pallyGroundState.sayToken||0)+1);
+ const speakNow=()=>{if(token!==pallyGroundState.sayToken)return;if(!opts||opts.say!==false)pallyGroundSay(text,lang,pallyCatVolume(cat))};
+ if(ump){
+  // v21: let the whistle/tone signature finish before the spoken call
+  const sig=Math.round((pallyUmpireSigDur(k)*1000)+50);
+  try{
+   const h=setTimeout(speakNow,sig);
+   if(h&&typeof h.unref==="function")h.unref();
+  }catch(x){speakNow()}
+ }else speakNow();
  try{
   if(page==="match"&&typeof document!=="undefined"){
    const el=document.getElementById?document.getElementById("groundCueLine"):null;
@@ -3080,7 +3251,7 @@ function doPlayerShot(shotKey){
  let inn=currentInnings();
  let res=playerBats(shotKey);
  const lineKey=typeof pallyLineForShot==="function"?pallyLineForShot(shotKey):"straight";
- if(typeof pallyBallSounds==="function")pallyBallSounds({line:lineKey,out:!!res.out,runs:res.r||0,four:!!res.four,six:!!res.six});
+ if(typeof pallyBallSounds==="function")pallyBallSounds({line:lineKey,shot:shotKey,out:!!res.out,runs:res.r||0,four:!!res.four,six:!!res.six});
  const battingIndex=isTeamMode(matchSetupState.mode)?match.teamBatting.striker:null;
   inn.balls++;if(isTest())match.testBallsUsed++;
  match.playerBallsFaced++;
@@ -6011,7 +6182,7 @@ function bblShot(shotKey){
  const bat=xi[s.striker];
  const res=playerBats(shotKey);
  const lineKey=typeof pallyLineForShot==="function"?pallyLineForShot(shotKey):"straight";
- if(typeof pallyBallSounds==="function")pallyBallSounds({line:lineKey,out:!!res.out,runs:res.r||0,four:!!res.four,six:!!res.six});
+ if(typeof pallyBallSounds==="function")pallyBallSounds({line:lineKey,shot:shotKey,out:!!res.out,runs:res.r||0,four:!!res.four,six:!!res.six});
  const prevTotal=s.score.runs;
  const prevBatRuns=s.batRuns[s.striker]||0;
  s.score.balls++;s.batBalls[s.striker]=(s.batBalls[s.striker]||0)+1;
