@@ -13,7 +13,7 @@
    Bump VERSION when index.html changes: the new cache is filled on install and
    the older blind-cricket- caches are removed on activate. */
 
-const VERSION = "v19";
+const VERSION = "v20";
 const CACHE_PREFIX = "blind-cricket-";
 const CACHE = CACHE_PREFIX + VERSION;
 

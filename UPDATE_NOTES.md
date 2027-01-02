@@ -1,3 +1,57 @@
+# Blind Cricket test site update (2 Jan 2027, v20)
+
+Files: `index.html` (guest build, no sign-in, no network calls), `sw.js` (cache VERSION v19 -> v20), `UPDATE_NOTES.md`.
+Commit message: "v20: original commentary clips back, coded ground voices".
+`sounds/` folder bilkul waisa hi hai (koi nayi file nahi, kuch delete nahi); `extra/hit.mp3` aur `extra/b_g_m.mp3` code se direct pehle jaise use hote hain.
+
+## v20 me kya badla
+
+### 1. Commentary wapas purane recorded clips par
+- v19 wali phone ki bolne wali commentary (spoken commentary voice) ab **default OFF** hai. Settings me "Commentary voice on" / advanced me "Spoken commentary voice" ka checkbox default bina tick ke aata hai; purane v19 saved profile me bhi ek baar migrate hoke OFF ho jata hai (agar aap khud v20 me on karo tabhi on rahega).
+- Match me commentary ab pehle jaisi recorded clips se hi bajti hai (default pack Stadium Default English — English clips). Score/milestone/over-end wali extra lines **screen/text commentary me** dikhti rehti hain (harmless), par spoken commentary me nahi judti — audio old clip style hi rehta hai. Agar aap khud commentary voice on karo to woh sirf outcome line bolti hai, extra score/fifty lines nahi.
+- **Saare clips ka rotation (`sabse bada fix`)**: default English pack me pehle sirf usi pack ke clips ghoomte the. Ab default English me har event ke liye **sounds/ ki saari English clips** ek hi rotation me aati hain — `extra/<event>` ke clips + `extra/01. MK International Stadium`, `extra/02`, `extra/03` ke stadium clips + `english/` ke Hayden aur Isa Guha packs. Har clip ek cycle me ek baar bajti hai, phir cycle dobara. Event ke hisaab se rotation itni badi hai:
+  - 0 (dot): 12 clips, 1 run: 19, 2 runs: 23, 3 runs: 11, 4 (four): 29, 5 runs: 9, 6 (six): 36, out: 35, no ball: 10, fifty: 14, hundred: 5, toss: 9, win/lose: 4-4.
+  - Out par dismissal type (Caught/Bowled/Run out/LBW/Stumped) ke matching English clips bhi poore sounds/ se rotate hote hain.
+  - Kul 241 English clips sab rotation me aate hain; baaki bhashaon ke packs unki bhasha chunne par waisa hi rotate karte hain. Koi clip delete nahi hua, koi nayi file nahi judi.
+  - Kisi aur commentator pack ko naam se chunne par (jaise Hindi One - Akash Chopra) us pack ke clips hi waise rotate hote hain jaise pehle.
+
+### 2. Code se bante naye ground/field spoken calls (nayi file ke bina)
+- v18 ke umpire/fielder calls ke saath ab kuch **chhote ground/field calls** code se bante hain aur `speechSynthesis` se hi bolte hain (koi nayi audio file nahi): "Leg side!", "Off side!", "Straight!", "Here, ball!", "Throw it in!", "Catch it!", "Well fielded!", "Run!" (aur pehle wale "Mine!", "Howzat!" wagairah).
+- Ye calls **balls ke beech aur khel ke dauran** aate hain: har ball ke outcome ke baad ek short call (recorded commentary clip khatam hone ka intezaar karke taaki dono ek saath na bolein) aur match/BBL chalte hue har ~9 second me ek halka field call.
+- Bhasha **Ground sounds language** setting se hi aati hai:
+  - English: "Leg side!", "Off side!", "Straight!", "Here, ball!", "Throw it in!", "Catch it!", "Well fielded!", "Run!" (en-IN voice)
+  - Hindi: "लेग साइड!", "ऑफ साइड!", "सीधी!", "यहाँ, गेंद!", "गेंद फेंको!", "कैच!", "बढ़िया फील्डिंग!", "दौड़ो!" (hi-IN voice)
+- Awaz ka volume Sound levels menu ke **Field** (aur voice) level se juda hai; TTS ya sound off ho to ye calls chup rehte hain.
+
+### 3. Wahi settings, wahi options
+- **Ground sounds language** option (Same as commentary / English / Hindi) waisa hi hai, simple aur advanced dono Settings me.
+- **Sound levels** menu (Ball, Impact, Feet, Umpire, Field, Ground, Crowd, Music, Voice — 9 sliders) waisa hi hai.
+- Review (DRS), sound layers, background music, tournament, Top Performers wagairah sab pehle jaise hain.
+- `sw.js` VERSION v19 -> v20 (nayi cache, purani cache activate par delete).
+- `index.html` v20 app se rebuild (v19 app + v20 changes).
+
+## Test karne ki list (v20, short)
+- Settings kholo: "Commentary voice on" checkbox **bina tick** ka hona chahiye (default off).
+- Match khelo: har ball par purani recorded commentary clip baje (English), phone ki lambi TTS commentary nahi. Kuch balls khelkar suno ki different clips badalte hain (four/six/out par kai alag clips).
+- Screen par outcome line ke saath score/milestone text dikhega, par audio me sirf clip (aur zaroorat par purani TTS announcement) aayegi.
+- Ground sounds language = Hindi karo aur ball khelo: beech-beech me "लेग साइड!", "यहाँ, गेंद!", "दौड़ो!" jaisi chhoti awaazein sunai dengi; English par "Leg side!", "Here, ball!", "Run!".
+- Sound levels me Field volume 0 karo: ground calls chup ho jayengi.
+
+## Limitations (v20)
+- Asli phone speaker par loudness/clarity aur TTS voice availability headless test se verify nahi hoti.
+- Hindi ground calls ke liye phone me hi-IN TTS voice chahiye; na ho to text line screen par dikhti hai.
+- Recorded clips me kuch files .m4a/.aac/.wav/.3gp/.ogg hain (jo pehle se sounds/ me thin); agar phone koi format na bajaye to game us ball ke liye agla fallback clip try karta hai.
+- Spoken commentary voice (phone TTS) ab bhi Settings se on ki ja sakti hai, par default off hai aur on karne par bhi extra score/milestone lines nahi bolti.
+
+## Tests (v20)
+- `node --check`: app_v20.js aur index.html ka script pass.
+- v19 test set adapted (app_v20.js, VERSION v20, commentaryVoice default off, simple settings same 5 checkboxes, labels) sab pass.
+- Naya `test_v20_new.mjs`: default commentaryVoice false + v19 migration off; English default rotation me saare 241 English clips (extra/ stadium folders + Hayden/Isa + extra/<event>) aur event-wise pool counts; dismissal rotation; spoken commentary me extras nahi; naye ground calls English/Hindi TTS + groundLang respect; chatter plan & tick; Ground sounds language + Sound levels retained; settings save; VERSION v20 aur notes.
+- Purane regression tests (v13-v18: audio, delivery, features, review, ground language, sound levels, tournament, rewards, simple UI, loadtest) app_v20.js par sab pass.
+- Real phone pe audio/TalkBack test nahi hua (headless stubs).
+
+---
+
 # Blind Cricket test site update (2 Jan 2027, v19)
 
 Files: `index.html` (guest build, no sign-in, no network calls), `sw.js` (cache VERSION v18 -> v19), `UPDATE_NOTES.md`.

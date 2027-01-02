@@ -448,7 +448,17 @@ function tournamentUnlocked(t,p){return p.matches>=t.reqMatches&&p.wins>=t.reqWi
 /* ==================================================================
    2. PLAYER DATA STRUCTURE
    ================================================================== */
-const DEFAULT_SETTINGS={tts:true,commentary:true,sfx:true,bgm:true,newSound:true,commentaryVoice:true,myVoice:false,bgmVolume:.35,commentaryVolume:.8,sfxVolume:.8,commentator:"extra_default",runnerCue:false,gearBonuses:false,groundLang:"auto",soundVolumes:{ball:1,impact:1,feet:1,umpire:1,field:1,ground:1,crowd:1,music:1,voice:1}};
+const DEFAULT_SETTINGS={tts:true,commentary:true,sfx:true,bgm:true,newSound:true,commentaryVoice:false,myVoice:false,settingsVersion:20,bgmVolume:.35,commentaryVolume:.8,sfxVolume:.8,commentator:"extra_default",runnerCue:false,gearBonuses:false,groundLang:"auto",soundVolumes:{ball:1,impact:1,feet:1,umpire:1,field:1,ground:1,crowd:1,music:1,voice:1}};
+/* v20: merge saved settings and migrate an older v19 profile to the v20 default:
+   spoken commentary voice is OFF unless the player turns it on after v20. */
+function mergeSettings(saved){
+ const src=saved||{};
+ const st={...DEFAULT_SETTINGS,...src};
+ if(Number(src.settingsVersion||0)<20)st.commentaryVoice=false;
+ st.settingsVersion=20;
+ st.soundVolumes={...(DEFAULT_SETTINGS.soundVolumes||{}),...(st.soundVolumes&&typeof st.soundVolumes==="object"?st.soundVolumes:{})};
+ return st;
+}
 const base={
  uid:"",email:"",name:"Player",photoURL:"",balance:2000,level:1,xp:0,
  matches:0,wins:0,losses:0,runs:0,wickets:0,fours:0,sixes:0,fifties:0,centuries:0,
@@ -489,7 +499,7 @@ function loadLocal(uid){
   let raw=JSON.parse((uid&&localStorage.getItem("BCPU_PLAYER_V2_"+uid))||localStorage.getItem("BCPU_PLAYER_V2")||localStorage.getItem("BCPU")||"null");
   if(uid&&raw?.uid!==uid)raw=null;
   if(!raw)return{...freshProfile(),settings:{...DEFAULT_SETTINGS}};
-  return{...freshProfile(),...raw,settings:{...DEFAULT_SETTINGS,...(raw.settings||{})},inventory:raw.inventory||{},formatWins:raw.formatWins||{},history:raw.history||[],achievements:raw.achievements||[],savedPlayers:Array.isArray(raw.savedPlayers)?raw.savedPlayers:[],friendScores:raw.friendScores||{}};
+  return{...freshProfile(),...raw,settings:mergeSettings(raw.settings),inventory:raw.inventory||{},formatWins:raw.formatWins||{},history:raw.history||[],achievements:raw.achievements||[],savedPlayers:Array.isArray(raw.savedPlayers)?raw.savedPlayers:[],friendScores:raw.friendScores||{}};
  }catch{return{...freshProfile(),settings:{...DEFAULT_SETTINGS}}}
 }
 function saveLocal(){
@@ -649,7 +659,7 @@ function unresolvedRecovery(uid){
 }
 function resolveRecoveryCopies(uid){localStorage.setItem("blindCricketRecoveryResolved_"+uid,JSON.stringify(Object.fromEntries(recoveryChoices(uid).map(c=>[c.id,c.raw]))))}
 function applyLoadedProfile(uid,data){
- player={...freshProfile(),...data,uid,settings:{...DEFAULT_SETTINGS,...(data.settings||{})}};
+ player={...freshProfile(),...data,uid,settings:mergeSettings(data.settings)};
  squadDraft=Array.isArray(player.squad)?player.squad:[];selectedOpponentTeam=null;match=null;pendingFriendId=null;
  matchSetupState={overs:5,format:"T20",innings:2,wicketsLimit:5,mode:"cpu",toss:null};
  recordCloudBaseline(uid,data);rememberEconomy(uid,data);saveLocal();
@@ -838,7 +848,7 @@ function pallyCommVoiceEnabled(){
   if(!player||!player.settings)return false;
   if(!player.settings.tts)return false;
   if(!player.settings.commentary)return false;
-  if(player.settings.commentaryVoice===false)return false;
+  if(!player.settings.commentaryVoice)return false;
   if(typeof speechSynthesis==="undefined"||typeof SpeechSynthesisUtterance==="undefined")return false;
   return true;
  }catch(x){return false}
@@ -1624,14 +1634,18 @@ const GROUND_LINES={
  mine:{en:"Mine!",hi:"मेरा!"},
  wellfielded:{en:"Well fielded!",hi:"बढ़िया फील्डिंग!"},
  catchit:{en:"Catch it!",hi:"कैच!"},
+ legside:{en:"Leg side!",hi:"लेग साइड!"},
+ offside:{en:"Off side!",hi:"ऑफ साइड!"},
+ straight:{en:"Straight!",hi:"सीधी!"},
+ hereball:{en:"Here, ball!",hi:"यहाँ, गेंद!"},
  outThird:{en:"Third umpire says out!",hi:"तीसरे अंपायर का फैसला: आउट!"},
  notoutThird:{en:"Third umpire says not out!",hi:"तीसरे अंपायर का फैसला: नॉट आउट!"}
 };
 const GROUND_UMPIRE_KINDS=new Set(["out","notout","wide","noball","freehit","outThird","notoutThird"]);
-const pallyGroundState={lastKind:"",lastText:"",lastLang:"",cues:{},voice:{umpire:0,field:0}};
+const pallyGroundState={lastKind:"",lastText:"",lastLang:"",cues:{},chatter:{},voice:{umpire:0,field:0}};
 function pallyResetGroundState(){
  pallyGroundState.lastKind="";pallyGroundState.lastText="";pallyGroundState.lastLang="";
- pallyGroundState.cues={};pallyGroundState.voice={umpire:0,field:0};
+ pallyGroundState.cues={};pallyGroundState.chatter={};pallyGroundState.voice={umpire:0,field:0};
 }
 function pallyGroundText(kind,lang){
  const v=GROUND_LINES[String(kind||"")];
@@ -1735,6 +1749,81 @@ function pallyGroundEvent(kind,opts){
  }catch(x){}
  return text;
 }
+/* v20: short spoken ground/field calls made by code (speechSynthesis only, no
+   new audio files). They play in between balls and while play is going on, in
+   the ground sounds language (English/Hindi). Examples: "Leg side!", "Off side!",
+   "Straight!", "Here, ball!", "Throw it in!", "Catch it!", "Well fielded!", "Run!". */
+const GROUND_CHATTER_KEYS=["legside","offside","straight","hereball","throw","catchit","wellfielded","run"];
+const GROUND_CHATTER_LINE_KEY={leg:"legside",off:"offside",straight:"straight"};
+const pallyGroundChatter={calls:0,last:"",seq:0,timer:null,tick:null};
+function pallyGroundCall(kind){
+ const k=String(kind||"");
+ if(!GROUND_LINES[k])return "";
+ pallyGroundChatter.calls++;pallyGroundChatter.last=k;
+ try{if(!pallyGroundState.chatter)pallyGroundState.chatter={};pallyGroundState.chatter[k]=(pallyGroundState.chatter[k]||0)+1}catch(x){}
+ return pallyGroundEvent(k);
+}
+function pallyGroundChatterPick(lineKey,outcome){
+ const lineCall=GROUND_CHATTER_LINE_KEY[String(lineKey||"straight")]||"straight";
+ const fieldPool=outcome==="out"?["catchit","howzat","wellfielded"]:(outcome==="4"||outcome==="6")?["throw","run","catchit"]:outcome==="0"?["wellfielded","hereball","mine"]:["run","hereball","throw","wellfielded"];
+ const n=pallyGroundChatter.calls;
+ let want;
+ if(n%3===0)want=lineCall;
+ else if(n%3===1)want=fieldPool[(Math.floor(n/3))%fieldPool.length];
+ else want=GROUND_CHATTER_KEYS[Math.floor(n/3)%GROUND_CHATTER_KEYS.length];
+ if(want===pallyGroundChatter.last&&GROUND_CHATTER_KEYS.length>1){
+  const i=GROUND_CHATTER_KEYS.indexOf(want);
+  want=GROUND_CHATTER_KEYS[i>=0?(i+1)%GROUND_CHATTER_KEYS.length:0]||want;
+ }
+ return want;
+}
+function pallyGroundChatterPlan(lineKey,outcome,opts){
+ const o=opts||{};
+ try{
+  if(SIM_QUIET)return "";
+  if(!player||!player.settings)return "";
+  if(o.say!==true&&player.settings.tts===false)return "";
+  if(player.settings.sfx===false)return "";
+  const pick=o.kind||pallyGroundChatterPick(lineKey,outcome);
+  const delay=o.delay!=null?o.delay:650+Math.floor(Math.random()*300);
+  const token=++pallyGroundChatter.seq;
+  let tries=0;
+  const fire=()=>{
+   if(token!==pallyGroundChatter.seq)return;
+   if(SIM_QUIET)return;
+   try{
+    if(page==="match"&&(!match||match.done))return;
+    if(page==="bbl"){const st=bblGet();if(!st||st.step==="done")return}
+   }catch(x){return}
+   const clipBusy=typeof commentaryTalking!=="undefined"&&commentaryTalking;
+   const speakBusy=(typeof speechSynthesis!=="undefined"&&speechSynthesis.speaking);
+   if((clipBusy||speakBusy)&&tries<10){tries++;const h=setTimeout(fire,320);if(h&&typeof h.unref==="function")h.unref();return}
+   pallyGroundCall(pick);
+  };
+  const h=setTimeout(fire,delay);if(h&&typeof h.unref==="function")h.unref();
+  pallyGroundChatter.timer=h;
+  return pick;
+ }catch(x){return ""}
+}
+function pallyGroundChatterStartLoop(){
+ if(pallyGroundChatter.tick)return;
+ pallyGroundChatter.tick=setInterval(()=>{
+  try{
+   if(SIM_QUIET)return;
+   if(!player||!player.settings)return;
+   if(player.settings.tts===false||player.settings.sfx===false)return;
+   if(typeof commentaryTalking!=="undefined"&&commentaryTalking)return;
+   if(!pallyGroundWanted())return;
+   pallyGroundChatterPlan("straight","general",{delay:0});
+  }catch(x){}
+ },9000);
+ if(pallyGroundChatter.tick&&typeof pallyGroundChatter.tick.unref==="function")pallyGroundChatter.tick.unref();
+}
+function pallyGroundChatterStopLoop(){
+ if(pallyGroundChatter.tick){try{clearInterval(pallyGroundChatter.tick)}catch(x){}pallyGroundChatter.tick=null}
+ if(pallyGroundChatter.timer){try{clearTimeout(pallyGroundChatter.timer)}catch(x){}pallyGroundChatter.timer=null}
+ pallyGroundChatter.seq++;
+}
 /* Low outfield ground ambience (wind and distant ground noise), separate
    from the crowd murmur. It runs through a live match like the crowd does. */
 const pallyGroundAmb={playing:false,ctx:null,master:null,src:null};
@@ -1773,12 +1862,14 @@ function pallyStartGround(){
   node.connect(master);src.start(ctx.currentTime||0);
   pallyGroundAmb.ctx=ctx;pallyGroundAmb.master=master;pallyGroundAmb.src=src;pallyGroundAmb.playing=true;
   pallyAudioState.calls.ground=(pallyAudioState.calls.ground||0)+1;
+  try{pallyGroundChatterStartLoop()}catch(x){}
   return true;
  }catch(x){try{pallyStopGround()}catch(y){}return false}
 }
 function pallyStopGround(){
  const was=pallyGroundAmb.playing;
  pallyGroundAmb.playing=false;
+ try{pallyGroundChatterStopLoop()}catch(x){}
  if(pallyGroundAmb.src){try{pallyGroundAmb.src.stop()}catch(x){}try{pallyGroundAmb.src.disconnect()}catch(x){}}
  if(pallyGroundAmb.master){try{pallyGroundAmb.master.disconnect()}catch(x){}}
  pallyGroundAmb.src=null;pallyGroundAmb.master=null;pallyGroundAmb.ctx=null;
@@ -1815,10 +1906,39 @@ function rotateClip(pid,key,files){
  clipCursor[cursorKey]=(index+1)%files.length;
  return {pid,path:files[index%files.length]};
 }
+/* v20: the default English commentary pack now rotates through every clip that
+   exists for that event in the whole sounds/ library for English: the pack's own
+   extra/<event> clips plus the extra/ stadium folders and the English voice packs.
+   Every clip plays once per cycle before the rotation starts again. Other packs
+   chosen by name keep their own clips. */
+function clipPoolFor(pid,pack,key){
+ const pool=[],seen={};
+ const add=(owner,path)=>{if(!path||seen[path])return;seen[path]=true;pool.push({pid:owner,path})};
+ for(const path of pack.events[key]||[])add(pid,path);
+ if(pid==="extra_default"){
+  for(const [id,p] of Object.entries(MANIFEST)){
+   if(id===pid||p.lang!==pack.lang)continue;
+   for(const path of p.events[key]||[])add(id,path);
+  }
+ }
+ return pool;
+}
+function rotatePool(cursorKey,pool){
+ const idx=(clipCursor[cursorKey]||0)%pool.length;
+ clipCursor[cursorKey]=(idx+1)%pool.length;
+ return pool[idx];
+}
 function pickClip(eventKey,packId){
  const pid=packId||activeCommentaryPack||pickPackForSetting(player.settings.commentator);
  const pack=MANIFEST[pid]||MANIFEST.extra_default,key=normEvent(eventKey);
- const own=pack.events[key];if(own?.length)return rotateClip(pid,key,own);
+ const own=pack.events[key];
+ if(own?.length){
+  if(pid==="extra_default"){
+   const pool=clipPoolFor(pid,pack,key);
+   if(pool.length>own.length)return rotatePool(pid+":"+key,pool);
+  }
+  return rotateClip(pid,key,own);
+ }
  // First try any other commentator in the chosen language, then the direct
  // sounds/extra/<event> folder. Never substitute a different event.
  const sameLanguage=Object.entries(MANIFEST).filter(([id,p])=>id!==pid&&p.lang===pack.lang&&p.events[key]?.length);
@@ -1942,6 +2062,18 @@ function pickDismissalClip(type){
  const pid=activeCommentaryPack||pickPackForSetting(player.settings.commentator),pack=MANIFEST[pid]||MANIFEST.extra_default;
  const patterns={"Caught":/catch|caught|quat behind/i,"Bowled":/bowl|bold/i,"Run out":/run out/i,"LBW":/lbw/i,"Stumped":/stump/i};
  const filter=patterns[type],language=pack.lang;
+ // v20: default English pack rotates every matching dismissal clip in English sounds/.
+ if(pid==="extra_default"){
+  const pool=[],seen={};
+  for(const [id,p] of Object.entries(MANIFEST)){
+   if(p.lang!==language)continue;
+   for(const path of p.events.out||[]){
+    if(!filter.test(path)||seen[path])continue;
+    seen[path]=true;pool.push({pid:id,path});
+   }
+  }
+  if(pool.length)return rotatePool(pid+":out:"+type,pool);
+ }
  // Prefer the correct dismissal type in the selected pack, then the same language.
  for(const [id,p] of [[pid,pack],...Object.entries(MANIFEST).filter(([id,p])=>id!==pid&&p.lang===language)]){
   const files=(p.events.out||[]).filter(path=>filter.test(path));
@@ -2212,7 +2344,7 @@ function loadGuest(){
  const firstRun=!saved.name||saved.name==="Player";
  player={...freshProfile(),...saved,uid,email:"",photoURL:"",
   name:firstRun?"Guest Player":saved.name,
-  settings:{...DEFAULT_SETTINGS,...(saved.settings||{})},
+  settings:mergeSettings(saved.settings),
   inventory:saved.inventory||{},formatWins:saved.formatWins||{},history:saved.history||[],
   achievements:saved.achievements||[],savedPlayers:Array.isArray(saved.savedPlayers)?saved.savedPlayers:[],
   friendScores:saved.friendScores||{}};
@@ -3009,8 +3141,10 @@ function doPlayerShot(shotKey){
  const inningsEnds=inn.balls>=(match.superOver&&match.innings>=3?6:ballsLimit())||inn.wickets>=wicketsLimit()||(chasing&&inn.runs>=match.target);
  const overEnd=!inningsEnds&&inn.balls>0&&inn.balls%6===0;
  const extras=(typeof pallyBallExtras==="function")?pallyBallExtras({kind:voiceKind,boundary:voiceBoundary,wicket:voiceWicket,overEnd,prevTotal,prevBatRuns:voicePrevBat,batRuns:voiceBatRuns,batName:voiceBatName}):{text:"",tags:[],kind:voiceKind};
+ const voiceLine=match.text;
  if(extras.text)match.text+=" "+extras.text;
- if(typeof pallyCommVoiceSay==="function")try{pallyCommVoiceSay(match.text,{kind:voiceKind,extras:extras.tags})}catch(x){}
+ if(typeof pallyCommVoiceSay==="function")try{pallyCommVoiceSay(voiceLine,{kind:voiceKind})}catch(x){}
+ try{pallyGroundChatterPlan(lineKey,voiceKind)}catch(x){}
  afterBall();
 }
 function doPlayerBowl(deliveryKey){
@@ -3074,9 +3208,11 @@ function doPlayerBowl(deliveryKey){
  const inningsEnds=inn.balls>=(match.superOver&&match.innings>=3?6:ballsLimit())||inn.wickets>=wicketsLimit()||(chasing&&inn.runs>=match.target);
  const overEnd=!illegal&&!inningsEnds&&inn.balls>0&&inn.balls%6===0;
  const extras=(typeof pallyBallExtras==="function")?pallyBallExtras({kind:voiceKind,boundary:voiceBoundary,wicket:voiceWicket,illegal:voiceIllegal,overEnd,prevTotal}):{text:"",tags:[],kind:voiceKind};
+ const voiceLine=match.text;
  if(extras.text)match.text+=" "+extras.text;
  announce(match.text+" "+scoreNow(),true);
- if(typeof pallyCommentate==="function")try{pallyCommentate(match.text,{kind:voiceKind,extras:extras.tags})}catch(x){}
+ if(typeof pallyCommentate==="function")try{pallyCommentate(voiceLine,{kind:voiceKind})}catch(x){}
+ try{pallyGroundChatterPlan(lineKey,voiceKind)}catch(x){}
  pushLog(match.text);
  afterBall();
 }
@@ -4139,7 +4275,7 @@ function settingsScreen(){
  let packOptions=Object.entries(MANIFEST).map(([id,p])=>'<option value="'+id+'" '+(player.settings.commentator===id?"selected":"")+'>'+e(p.label)+'</option>').join("");
  return topBar()+nav()+'<div class="screen"><h1>⚙️ Settings</h1><div class="form">'
  +'<label><input id="tts" type="checkbox" '+(player.settings.tts?"checked":"")+'> Text-to-speech</label>'
- +'<label><input id="commVoice" type="checkbox" '+(player.settings.commentaryVoice!==false?"checked":"")+'> Spoken commentary voice (phone TTS commentary lines)</label>'
+ +'<label><input id="commVoice" type="checkbox" '+(player.settings.commentaryVoice?"checked":"")+'> Spoken commentary voice (phone TTS commentary lines; default off)</label>'
  +'<label><input id="myVoice" type="checkbox" '+(player.settings.myVoice?"checked":"")+'> My commentary voice (sounds/voice/&lt;lang&gt;/&lt;clip&gt;.mp3 clips if present)</label>'
  +'<label><input id="com" type="checkbox" '+(player.settings.commentary?"checked":"")+'> Match commentary audio</label>'
  +'<label><input id="sfx" type="checkbox" '+(player.settings.sfx?"checked":"")+'> Sound effects</label>'
@@ -5909,8 +6045,10 @@ function bblShot(shotKey){
  const inningsEnds=s.score.wickets>=10||s.score.balls>=totalBalls||(s.target!=null&&s.score.runs>=s.target);
  const overEnd=!inningsEnds&&s.score.balls>0&&s.score.balls%6===0;
  const extras=(typeof pallyBallExtras==="function")?pallyBallExtras({kind:voiceKind,boundary:voiceBoundary,wicket:voiceWicket,overEnd,prevTotal,prevBatRuns,batRuns:voiceBatRuns,batName:bat.name}):{text:"",tags:[],kind:voiceKind};
+ const voiceLine=s.text;
  if(extras.text)s.text+=" "+extras.text;
- if(typeof pallyCommentate==="function")try{pallyCommentate(s.text,{kind:voiceKind,extras:extras.tags})}catch(x){}
+ if(typeof pallyCommentate==="function")try{pallyCommentate(voiceLine,{kind:voiceKind})}catch(x){}
+ try{pallyGroundChatterPlan(lineKey,voiceKind)}catch(x){}
  bblAfterBall(s,out);
 }
 function bblDeliver(deliveryKey){
@@ -5934,10 +6072,12 @@ function bblDeliver(deliveryKey){
   s.text=(res.wd?bblLine("wide"):bblLine("noball",{reason}))+" Score "+s.score.runs+"/"+s.score.wickets+"."+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
   bblLog(s,why+", 1 extra run");
   const extras=(typeof pallyBallExtras==="function")?pallyBallExtras({kind:illegalKind,illegal:true,prevTotal}):{text:"",tags:[],kind:illegalKind};
+  const voiceLine=s.text;
   if(extras.text)s.text+=" "+extras.text;
   if(res.nb)playClip("noball",null);
   try{pallyGroundEvent(res.wd?"wide":"noball")}catch(x){}
-  if(typeof pallyCommentate==="function")try{pallyCommentate(s.text,{kind:illegalKind,extras:extras.tags})}catch(x){}
+  if(typeof pallyCommentate==="function")try{pallyCommentate(voiceLine,{kind:illegalKind})}catch(x){}
+  try{pallyGroundChatterPlan(lineKey,illegalKind)}catch(x){}
   bblSet(s);render();announce(s.text,true);return;
  }
  let out=false,voiceKind="0",voiceBoundary=false,voiceWicket=false,voiceBatRuns=null;
@@ -5974,8 +6114,10 @@ function bblDeliver(deliveryKey){
  const inningsEnds=s.score.wickets>=10||s.score.balls>=totalBalls||(s.target!=null&&s.score.runs>=s.target);
  const overEnd=!inningsEnds&&s.score.balls>0&&s.score.balls%6===0;
  const extras=(typeof pallyBallExtras==="function")?pallyBallExtras({kind:voiceKind,boundary:voiceBoundary,wicket:voiceWicket,overEnd,prevTotal,prevBatRuns,batRuns:voiceBatRuns,batName:bat.name}):{text:"",tags:[],kind:voiceKind};
+ const voiceLine=s.text;
  if(extras.text)s.text+=" "+extras.text;
- if(typeof pallyCommentate==="function")try{pallyCommentate(s.text,{kind:voiceKind,extras:extras.tags})}catch(x){}
+ if(typeof pallyCommentate==="function")try{pallyCommentate(voiceLine,{kind:voiceKind})}catch(x){}
+ try{pallyGroundChatterPlan(lineKey,voiceKind)}catch(x){}
  bblAfterBall(s,out);
 }
 function bblInningsSnapshot(s){
@@ -6648,7 +6790,7 @@ function simpleSettingsScreen(){
  +'<option value="hindi"'+(simpleGroundLang()==="hindi"?' selected':'')+'>Hindi</option>'
  +'</select></label>'
  +'<label class="s-toggle"><input id="s_tts" type="checkbox" '+(player.settings.tts?'checked':'')+'> Voice announcement (TTS) on</label>'
- +'<label class="s-toggle"><input id="s_commvoice" type="checkbox" '+(player.settings.commentaryVoice!==false?'checked':'')+'> Commentary voice on (phone voice speaks the commentary lines)</label>'
+ +'<label class="s-toggle"><input id="s_commvoice" type="checkbox" '+(player.settings.commentaryVoice?'checked':'')+'> Commentary voice on (phone TTS; default off)</label>'
  +'<label class="s-toggle"><input id="s_myvoice" type="checkbox" '+(player.settings.myVoice?'checked':'')+'> My commentary voice (own clips in sounds/voice/ if present)</label>'
  +'<p><button type="button" class="secondary" id="openSoundLevels" style="width:100%;min-height:52px" data-p="soundLevels">Sound levels (Ball, Impact, Feet, Umpire, Field, Ground, Crowd, Music, Voice)</button></p>'
  +'<button id="saveSimpleSettings" style="width:100%;min-height:56px;font-size:18px">Save</button>'
@@ -6682,7 +6824,7 @@ function saveSimpleSettings(){
  const ns=nsEl?!!nsEl.checked:player.settings.newSound!==false;
  const lvl=lvlEl&&lvlEl.value?String(lvlEl.value):simpleMusicLevel();
  player.settings.commentary=snd;player.settings.sfx=snd;player.settings.tts=tts;player.settings.newSound=ns;
- player.settings.commentaryVoice=cvEl?!!cvEl.checked:player.settings.commentaryVoice!==false;player.settings.myVoice=mvEl?!!mvEl.checked:!!player.settings.myVoice;
+ player.settings.commentaryVoice=cvEl?!!cvEl.checked:!!player.settings.commentaryVoice;player.settings.myVoice=mvEl?!!mvEl.checked:!!player.settings.myVoice;
  player.settings.bgm=snd&&lvl!=="off";
  if(lvl==="low")player.settings.bgmVolume=0.2;
  else if(lvl==="medium")player.settings.bgmVolume=0.4;
