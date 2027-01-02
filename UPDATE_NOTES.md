@@ -1,3 +1,53 @@
+# Blind Cricket test site update (2 Jan 2027, v17)
+
+Files: `index.html` (guest build, no sign-in, no network calls), `sw.js` (cache VERSION v16 -> v17), `UPDATE_NOTES.md`.
+Commit message: "v17: softer background music and crowd under commentary".
+
+## v17 me kya badla
+
+### 1. Background music — v16 ka lagbhag ek tihai
+- Procedural music: `PALLY_MUSIC_SCALE` 0.8 -> 0.25, master gain cap 0.3 -> 0.1 (`pallyMusicGain()`).
+  - Low (bgmVolume 0.2): 0.16 -> 0.05
+  - Medium (0.4): 0.3 -> 0.1
+  - Default (0.35): 0.28 -> 0.0875
+  - Cap (1.0): 0.3 -> 0.1
+- Purana `extra/b_g_m.mp3` layer: `pallyBgmFileGain()` ab v16 ka ek tihai, cap 0.083.
+  - Low: 0.1 -> 0.0333, Medium: 0.2 -> 0.0667, Default: 0.175 -> 0.0583.
+- Settings: Simple Settings me "Background music (Off / Low / On)" select hai (Medium option ka label ab "On"); Low 0.2, On 0.4, Off music band. Advanced Settings me bhi "Background music level" select (Off/Low/On) + checkbox + slider hai.
+
+### 2. Crowd ambience — v16 ka lagbhag aadha, commentary se neeche
+- `pallyCrowdBaseLevel()`: 0.16 x sfx -> 0.08 x sfx (default sfx 0.8 par 0.128 -> 0.064), floor 0.03 -> 0.015.
+- Boundary/wicket swell ka multiplier (1 + 2.6 x strength) waise hi hai, isliye swell peak bhi aadha: four/six par 0.461 -> 0.230, wicket par 0.278 -> 0.139. Commentary (0.8) se kaafi neeche, murmur se saaf upar.
+
+### 3. Commentary voice aur baaki levels — unchanged
+- Commentary clip volume 0.8, TTS volume, ball/bat/wicket/line call ke base sfx levels, delivery cue (ek ball par ek baar), pan, Top Performers data aur UI sab v16 jaisa hai.
+
+### 4. Ball sounds clearer / more natural
+- Bounce: har pitch contact par ek chhota surface click (bandpass noise) juda, taaki ball ka thud saaf sunai de; high bounce ke second contact par bhi halka click.
+- Bat: blade ka crisp click (3100 Hz bandpass) aur warm wooden body tone (190 -> 110 Hz) juda; crack pehle se sharp.
+- Wicket: pehle ke musical beeps ki jagah wooden stump knock (1150 Hz) + bail clatter (2400 Hz) + do short wood tones — zyada natural stumps sound.
+- Delivery cue (release whoosh 700 Hz + 110 Hz thump) waise hi ek baar per ball.
+
+### 5. Spoken lines/sounds language-appropriate (English / Hindi)
+- Simple Settings me "Commentary language" select (English / Hindi) aaya; advanced Settings me pehle se maujood "Commentary language" waise hi hai.
+- English mode (default, `extra_default`): text commentary aur "Line: leg side (left)." waise hi English.
+- Hindi pack select hone par: text commentary ab Hindi me (`COMMENTARY_VARIANTS_HI`, har outcome ke 6 variants), line suffix "लाइन: लेग साइड (बाएँ)।" Hindi me, score "स्कोर X पर Y।", batter out line "X आउट!", B1 note Hindi me; TTS utterance ka `lang` "hi-IN" aur matching voice chuna jata hai. English mode me `en-IN`.
+- Baaki language packs (Urdu, Telugu, Tamil, Kannada, Bengali) abhi English text/TTS use karte hain (unke clips pehle jaisi apni bhasha me hi hain).
+- Sound clips pehle jaise selected commentary pack ki bhasha se hi aate hain.
+
+### 6. Technical
+- `sw.js` VERSION v16 -> v17. `index.html` naye v17 app se rebuild. `sounds/` folder untouched.
+
+### Limitations
+- Real phone speaker par loudness/clarity headless test se verify nahi hoti; phone ka media volume bhi farak karta hai.
+- Hindi text commentary aur TTS lines translate ki gayi hain; audio commentary clips wahi original Hindi pack clips hain.
+- Urdu/Telugu/Tamil/Kannada/Bengali modes ke TTS/text lines abhi English hi rahenge.
+
+### Tests
+- `node --check`: app_v17.js, index.html se nikala script, sw.js pass.
+- v16 test set par v17 app: purane v16 level/version assertions (music 0.8/0.16/0.3/0.28, crowd 0.128, VERSION v16) expected fail hue; baaki saare checks pass.
+- v17 adapted tests: test_v17, v17_test_new, v17_test_audio, v17_test_delivery, v17_test_features, v17_test_v13_features, v15 regression (loadtest, cup, rewards, v11, simple v12) sab pass.
+
 # Blind Cricket test site update (1 Jan 2027, v16)
 
 Files: `index.html` (guest build, no sign-in, no network calls), `sw.js` (cache VERSION v15 -> v16), `UPDATE_NOTES.md`.

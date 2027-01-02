@@ -811,6 +811,13 @@ function speak(t){
   speechSynthesis.cancel();
   let u=new SpeechSynthesisUtterance(t);
   u.volume=player.settings.commentaryVolume??.8;
+  const code=pallyLangCode();
+  u.lang=code==="hi"?"hi-IN":"en-IN";
+  try{
+   const voices=speechSynthesis.getVoices?speechSynthesis.getVoices():[];
+   const match=voices.find(v=>String(v.lang||"").toLowerCase().startsWith(code));
+   if(match)u.voice=match;
+  }catch(x){}
   speechSynthesis.speak(u);
  }catch(x){console.warn("speech synthesis",x)}
 }
@@ -874,17 +881,32 @@ function loseBeep(){beep(300,.3,"sawtooth")}
    call returns quietly and the existing clip sounds keep working.
    ================================================================== */
 const PALLY_LINES={
- leg:{pan:-0.65,label:"leg side (left)"},
- straight:{pan:0,label:"straight (centre)"},
- off:{pan:0.65,label:"off side (right)"}
+ leg:{pan:-0.65,label:"leg side (left)",labelHi:"लेग साइड (बाएँ)"},
+ straight:{pan:0,label:"straight (centre)",labelHi:"सीधी (बीच में)"},
+ off:{pan:0.65,label:"off side (right)",labelHi:"ऑफ साइड (दाएँ)"}
 };
 const PALLY_SHOT_LINES={zero:"straight",single:"leg",double:"off",three:"leg",four:"off",five:"leg",six:"straight"};
 const PALLY_DELIVERY_LINES={bounce:"straight",skid:"off",loop:"straight",high:"leg",fulltoss:"straight",wide:"leg"};
 function pallyLineForShot(shotKey){return PALLY_SHOT_LINES[shotKey]||"straight"}
 function pallyLineForDelivery(deliveryKey){return PALLY_DELIVERY_LINES[deliveryKey]||"straight"}
 function pallyLinePan(line){return (PALLY_LINES[line]||PALLY_LINES.straight).pan}
-function pallyLineLabel(line){return (PALLY_LINES[line]||PALLY_LINES.straight).label}
-function pallyLineSuffix(line){return " Line: "+pallyLineLabel(line)+"."}
+/* v17: spoken/text lines follow the chosen commentary language. English is
+   the default (extra_default); Hindi is used when a Hindi commentary pack is
+   selected. Other language packs keep English text for now. */
+function pallyLangCode(){
+ try{
+  const pid=(typeof activeCommentaryPack!=="undefined"&&activeCommentaryPack)||pickPackForSetting(player.settings.commentator);
+  const pack=MANIFEST[pid]||MANIFEST.extra_default;
+  return pack&&pack.lang==="hindi"?"hi":"en";
+ }catch(x){return "en"}
+}
+function pallyLineLabel(line){
+ const p=PALLY_LINES[line]||PALLY_LINES.straight;
+ return pallyLangCode()==="hi"?p.labelHi:p.label;
+}
+function pallyLineSuffix(line){
+ return pallyLangCode()==="hi"?(" लाइन: "+pallyLineLabel(line)+"।"):(" Line: "+pallyLineLabel(line)+".");
+}
 const pallyAudioState={contexts:0,panMode:"none",fallback:false,calls:{bounce:0,bat:0,wickets:0,crowd:0,line:0,delivery:0},lastLine:"straight",lastPan:0,lastLength:"bounce",lastDeliveryLength:"bounce",musicStarted:0,musicStopped:0,musicPlaying:false,musicTune:"v15",crowdAmbience:0,crowdSwings:0,crowdBoost:0};
 const pallyAudio={ctx:null,unavailable:false,noise:null,noiseCtx:null,crowdNoise:null,crowdNoiseCtx:null};
 function pallyAudioDebug(){return JSON.parse(JSON.stringify(pallyAudioState))}
@@ -1018,9 +1040,12 @@ function pallySfxBounce(line,lengthKey,offset,scale){
  pallyTone(ctx,"sine",p.f0,t,p.dur,lvl,pan,p.f1);
  pallyTone(ctx,"triangle",p.f0*0.5,t,p.dur*0.8,lvl*0.45,pan,p.f1*0.6);
  pallyNoise(ctx,t,p.dur*0.5,p.noisePeak*pallySfxLevel(),pan,"lowpass",p.noise,0.7);
+ // v17: a short surface click at impact makes the pitch contact clearer.
+ pallyNoise(ctx,t,0.022,0.10*pallySfxLevel(),pan,"bandpass",Math.max(900,Math.round(p.noise*3.2)),1.0);
  if(p.second){
   pallyTone(ctx,"sine",p.f0*1.15,t+p.second,p.dur*0.7,lvl*0.7,pan,p.f1*1.2);
   pallyNoise(ctx,t+p.second,p.dur*0.35,p.noisePeak*pallySfxLevel()*0.7,pan,"bandpass",p.noise*1.4,0.8);
+  pallyNoise(ctx,t+p.second,0.018,0.07*pallySfxLevel(),pan,"bandpass",Math.max(900,Math.round(p.noise*3.6)),1.1);
  }
  return true;
 }
@@ -1032,7 +1057,10 @@ function pallySfxBat(line,power,offset){
  pallyAudioState.calls.bat++;pallyAudioState.lastLine=line;pallyAudioState.lastPan=pan;
  pallyNoise(ctx,t,0.075,0.30*lvl,pan,"bandpass",2300,1.1);
  pallyNoise(ctx,t,0.045,0.16*lvl,pan,"highpass",3800,0.7);
+ // v17: crisp blade click + warm wooden body so the bat sounds less synthetic.
+ pallyNoise(ctx,t,0.018,0.18*lvl,pan,"bandpass",3100,1.6);
  pallyTone(ctx,"triangle",430,t,0.06,0.16*lvl,pan,170);
+ pallyTone(ctx,"sine",190,t,0.085,0.10*lvl,pan,110);
  return true;
 }
 function pallySfxWickets(line,offset){
@@ -1041,10 +1069,13 @@ function pallySfxWickets(line,offset){
  try{if(ctx.state==="suspended"&&ctx.resume)ctx.resume().catch(()=>{})}catch(x){}
  const pan=pallyLinePan(line),t=(ctx.currentTime||0)+0.04+(offset||0),lvl=pallySfxLevel()*0.8;
  pallyAudioState.calls.wickets++;pallyAudioState.lastLine=line;pallyAudioState.lastPan=pan;
- pallyNoise(ctx,t,0.12,0.24*lvl,pan,"bandpass",1250,0.9);
- pallyTone(ctx,"triangle",760,t,0.05,0.20*lvl,pan,420);
- pallyTone(ctx,"triangle",620,t+0.06,0.05,0.16*lvl,pan,340);
- pallyTone(ctx,"triangle",910,t+0.12,0.06,0.15*lvl,pan,520);
+ // v17: wooden stump knock followed by lighter bail clatter.
+ pallyNoise(ctx,t,0.13,0.24*lvl,pan,"bandpass",1150,0.9);
+ pallyNoise(ctx,t,0.035,0.22*lvl,pan,"bandpass",2400,1.4);
+ pallyTone(ctx,"triangle",520,t,0.045,0.20*lvl,pan,300);
+ pallyTone(ctx,"triangle",380,t+0.06,0.05,0.16*lvl,pan,220);
+ pallyNoise(ctx,t+0.12,0.085,0.14*lvl,pan,"bandpass",1500,1.0);
+ pallyTone(ctx,"triangle",700,t+0.12,0.05,0.10*lvl,pan,430);
  return true;
 }
 function pallySfxCrowd(strength,offset){
@@ -1136,16 +1167,17 @@ function pallyBallSounds(opts){
    while a match is live and pauses when sound is off or the result shows.
    v15: a new tune (G - Em - C - D, 120 bpm) with a kick, clap and hat beat,
    a bass line and a new melody. v16: mixed at half the v15 gain so the music
-   always sits under the ball, crowd and clip sounds. */
+   always sits under the ball, crowd and clip sounds. v17: mixed at a third
+   of v16 so the music is only a soft bed under the commentary voice. */
 const PALLY_MUSIC_CHORDS=[[196.00,246.94,293.66],[164.81,196.00,246.94],[130.81,164.81,196.00],[146.83,185.00,220.00]];
 const PALLY_MUSIC_MELODY=[392.00,0,440.00,493.88,587.33,0,493.88,440.00,329.63,392.00,440.00,0,493.88,587.33,659.25,587.33];
 const PALLY_MUSIC_BASS=[98.00,98.00,82.41,82.41,65.41,65.41,73.42,73.42];
-const PALLY_MUSIC_SCALE=0.8;
+const PALLY_MUSIC_SCALE=0.25;
 const pallyMusic={playing:false,ctx:null,master:null,timer:null,nodes:[]};
 function pallyMusicGain(){
  const v=player&&player.settings?Number(player.settings.bgmVolume):0.35;
  const raw=Math.max(0,Math.min(1,Number.isFinite(v)?v:0.35));
- return Math.min(0.3,raw*PALLY_MUSIC_SCALE);
+ return Math.min(0.1,raw*PALLY_MUSIC_SCALE);
 }
 function pallyMusicBeat(ctx,master,when,kind){
  try{
@@ -1271,7 +1303,8 @@ function pallySyncMusic(){
  try{pallySyncCrowd()}catch(x){console.warn("crowd ambience",x)}
 }
 /* v15: a low crowd murmur runs through the whole match. Two band-limited
-   brown-noise layers sway slowly, and a boundary or wicket swells them. */
+   brown-noise layers sway slowly, and a boundary or wicket swells them.
+   v17: the base level is halved so the crowd stays under the commentary. */
 const pallyCrowd={playing:false,ctx:null,master:null,src:null,src2:null,timer:null,level:0,swellUntil:0};
 function pallyCrowdNoiseBuffer(ctx){
  try{
@@ -1296,7 +1329,7 @@ function pallyCrowdWanted(){
 }
 function pallyCrowdBaseLevel(){
  const lvl=pallySfxLevel();
- return Math.max(0.03,0.16*lvl);
+ return Math.max(0.015,0.08*lvl);
 }
 function pallyCrowdSetTarget(target,seconds){
  const ctx=pallyCrowd.ctx,g=pallyCrowd.master;
@@ -1583,9 +1616,31 @@ const COMMENTARY_VARIANTS={
  "bowl5":["5 runs conceded.","Five runs taken.","Good running for five.","5 runs off the bowling.","Five runs given.","They run hard for five.","Five runs, good placement.","Five runs, excellent running."],
  "bowl6":["SIX conceded.","Big six conceded!","Six runs off the bowling.","SIX! Cleared the boundary.","Maximum conceded, six runs.","Six runs given.","That's gone for six!","SIX conceded, big hit."]
 };
+/* v17: Hindi text commentary for Hindi mode (English map above stays as is). */
+const COMMENTARY_VARIANTS_HI={
+ "0":["डॉट बॉल, कोई रन नहीं।","रन नहीं, गेंद सीधी फील्डर के पास।","बच गया, कोई रन नहीं।","रक्षात्मक खेल, डॉट बॉल।","खाली गई, कोई रन नहीं।","सटीक लाइन, डॉट बॉल।"],
+ "1":["एक रन।","हल्का छुआ, एक रन।","तेज़ दौड़कर एक रन।","गैप में खेला, एक रन।","एक रन, अच्छी दौड़।","सिंगल लिया, एक रन।"],
+ "2":["दो रन।","दो रन, अच्छा खेल।","गैप में दो रन।","तेज़ दौड़, दो रन।","दो रन लिए गए।","अच्छा शॉट, दो रन।"],
+ "3":["तीन रन।","शानदार दौड़, तीन रन।","गैप में तीन रन।","तीन रन लिए गए।","तीन रन, बढ़िया दौड़।","अच्छी जगह, तीन रन।"],
+ "4":["चौका! ज़ोरदार शॉट।","चौका! गैप से बाहर।","चार रन, बाउंड्री!","कमाल की टाइमिंग, चौका!","चार रन, गेंद बाउंड्री पर।","शानदार चौका! चार रन।"],
+ "5":["पाँच रन।","तेज़ दौड़, पाँच रन।","पाँच रन लिए गए।","शानदार दौड़, पाँच रन।","पाँच रन, अच्छी जगह।","पाँच रन, बढ़िया प्रयास।"],
+ "6":["छक्का! गेंद स्टैंड में।","बड़ा छक्का!","क्लीन हिट, छह रन!","छह रन, बाउंड्री के पार!","मैक्सिमम, छह रन!","जोरदार छक्का, छह रन!"],
+ "out":["आउट! {how}। विकेट गिरा।","गया! {how}। बड़ा विकेट।","{how}! बल्लेबाज़ आउट।","आउट! {how}। बड़ी सफलता।","विकेट! {how}। बल्लेबाज़ पवेलियन लौटा।","आउट! {how}। बल्लेबाज़ आउट हो गया।"],
+ "wide":["वाइड! एक अतिरिक्त रन, गेंद फिर।","वाइड, एक रन और गेंद दोबारा।","अंपायर ने वाइड दिया, एक रन।","वाइड! फ्री रन मिला।","गेंद बहुत बाहर, वाइड।","वाइड! एक रन, अगली गेंद।"],
+ "noball":["नो बॉल, {reason}! एक अतिरिक्त रन, गेंद दोबारा।","नो बॉल: {reason}। एक रन और दोबारा गेंद।","{reason}: नो बॉल! एक अतिरिक्त रन।","अंपायर ने नो बॉल दिया, {reason}।","नो बॉल! {reason}। एक रन जुड़ा।","नो बॉल, {reason}। एक रन और गेंद दोबारा।"],
+ "bowlWkt":["आउट! {how}। आपको विकेट मिला।","विकेट! {how}। बढ़िया गेंद।","मिल गया! {how}। आपका विकेट।","आउट! {how}। बड़ी सफलता।","विकेट! {how}। शानदार गेंदबाज़ी।","आउट! {how}। कमाल की डिलीवरी।"],
+ "bowl0":["डॉट बॉल, बढ़िया गेंदबाज़ी।","रन नहीं, टाइट गेंद।","बच गया, डॉट बॉल।","रक्षात्मक खेल, कोई रन नहीं।","अच्छी गेंद, डॉट।","फील्डर के पास, डॉट बॉल।"],
+ "bowl1":["एक रन दिया।","सिंगल लिया गया।","आपकी गेंद पर एक रन।","एक रन, अच्छी दौड़।","सिंगल, बढ़िया फील्डिंग।","उन्होंने एक रन लिया।"],
+ "bowl2":["दो रन दिए।","जोड़ी बन गई।","दो रन, अच्छा शॉट।","आपकी गेंद पर दो रन।","दो रन लिए गए।","गैप में दो रन।"],
+ "bowl3":["तीन रन दिए।","तीन रन लिए गए।","तीन रन, अच्छी दौड़।","आपकी गेंद पर तीन रन।","अच्छी जगह, तीन रन।","तीन रन, बढ़िया दौड़।"],
+ "bowl4":["चौका दिया।","चार रन दिए।","यह चौका है।","आपकी गेंद पर चार रन।","चौका! अच्छा शॉट।","गैप से चार रन।"],
+ "bowl5":["पाँच रन दिए।","पाँच रन लिए गए।","पाँच रन, अच्छी दौड़।","आपकी गेंद पर पाँच रन।","पाँच रन, बढ़िया दौड़।","पाँच रन, अच्छी जगह।"],
+ "bowl6":["छक्का दिया।","बड़ा छक्का! छह रन।","आपकी गेंद पर छह रन।","छक्का! बाउंड्री के पार।","छह रन दिए।","बड़ा शॉट, छह रन।"]
+};
 const commentaryLineLast={};
 function commentaryLine(kind,vars){
- const pool=COMMENTARY_VARIANTS[String(kind)]||COMMENTARY_VARIANTS["0"];
+ const map=pallyLangCode()==="hi"?COMMENTARY_VARIANTS_HI:COMMENTARY_VARIANTS;
+ const pool=map[String(kind)]||map["0"];
  let i=Math.floor(Math.random()*pool.length);
  if(pool.length>1&&commentaryLineLast[kind]===i){
   i=(i+1+Math.floor(Math.random()*(pool.length-1)))%pool.length;
@@ -1594,12 +1649,14 @@ function commentaryLine(kind,vars){
  return pool[i].replace(/\{(\w+)\}/g,(m,k)=>vars&&vars[k]!=null?String(vars[k]):m);
 }
 function withB1Note(line,b1,runs){
- const base=String(line||"").trim().replace(/[.!]+$/,"");
+ const base=String(line||"").trim().replace(/[.!।]+$/,"");
+ if(pallyLangCode()==="hi")return base+(b1?" (B1 के रन दुगुने, कुल "+runs+" रन)।":"।");
  return base+(b1?" (B1 double runs, "+runs+" runs).":".");
 }
 function scoreNow(){
  const inn=currentInnings?currentInnings():null;
- return inn?("Score "+inn.runs+" for "+inn.wickets+"."):"";
+ if(!inn)return "";
+ return pallyLangCode()==="hi"?("स्कोर "+inn.runs+" पर "+inn.wickets+"।"):("Score "+inn.runs+" for "+inn.wickets+".");
 }
 function completeFinalAudio(){const job=finalAudioWait;finalAudioWait=null;if(finalAudioTimer)clearTimeout(finalAudioTimer);finalAudioTimer=null;if(job)job()}
 function resultAfterFinalClip(win){
@@ -1656,7 +1713,7 @@ function fadeBgm(target,duration=750){
 }
 function pallyBgmFileGain(volume){
  const v=Number.isFinite(Number(volume))?Number(volume):0.35;
- return Math.min(0.25,Math.max(0,v*0.5));
+ return Math.min(0.083,Math.max(0,v*0.5/3));
 }
 function syncBgm(){
  if(!BGM_PATH){fadeBgm(0);return} // No unsuitable win/lose track as background.
@@ -2461,7 +2518,7 @@ function doPlayerShot(shotKey){
   const batterName=currentTeamBatter()?.name||"";
   if(isTeamMode(matchSetupState.mode)){recordTeamBattingBall(0,0,battingIndex,true);recordComputerBowlingBall(0,0,true);teamWicket();}
   let how=dismissalType();
-  match.text=commentaryLine("out",{how})+(batterName?" "+batterName+" is out.":"")+(match.onStrikeNote?" "+match.onStrikeNote:"")+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
+  match.text=commentaryLine("out",{how})+(batterName?(pallyLangCode()==="hi"?" "+batterName+" आउट!":" "+batterName+" is out."):"")+(match.onStrikeNote?" "+match.onStrikeNote:"")+(typeof pallyLineSuffix==="function"?pallyLineSuffix(lineKey):"");
   const outText=match.text;
   let outSaid=false;
   const sayOut=()=>{if(outSaid)return;outSaid=true;if(!match?.done)announce(outText+" "+scoreNow(),true)};
@@ -3605,7 +3662,8 @@ function settingsScreen(){
  +'<label><input id="nsound" type="checkbox" '+(player.settings.newSound!==false?"checked":"")+'> Naya sound (procedural stereo ball sounds and background music)</label>'
  +'<label><input id="runnerCue" type="checkbox" '+(player.settings.runnerCue?"checked":"")+'> B1 runner audio cue (chime when a B1 batter takes strike)</label>'
  +'<label><input id="gearBonuses" type="checkbox" '+(player.settings.gearBonuses?"checked":"")+'> Equipment stat bonuses (off means Pure Skill, Equal Stats)</label>'
- +'<label><input id="bgm" type="checkbox" '+(player.settings.bgm?"checked":"")+(BGM_PATH?"":" disabled")+'> Background music'+(BGM_PATH?"":" (waiting for a music track)")+'</label>'
+ +'<label><input id="bgm" type="checkbox" '+(player.settings.bgm?"checked":"")+(BGM_PATH?"":" disabled")+'> Background music (On / Off)'+(BGM_PATH?"":" (waiting for a music track)")+'</label>'
+ +'<label>Background music level<select id="bgmlevelAdv"><option value="off"'+(simpleMusicLevel()==="off"?' selected':'')+'>Off</option><option value="low"'+(simpleMusicLevel()==="low"?' selected':'')+'>Low</option><option value="medium"'+(simpleMusicLevel()==="medium"?' selected':'')+'>On</option></select></label>'
  +'<label>Background music volume (0 to 100 percent)<input id="bgmvol" type="range" min="0" max="1" step=".05" value="'+(player.settings.bgmVolume??.25)+'" '+(BGM_PATH?"":"disabled")+'></label>'
  +'<label>Commentary volume <input id="cvol" type="range" min="0" max="1" step=".1" value="'+player.settings.commentaryVolume+'"></label>'
  +'<label>SFX volume <input id="svol" type="range" min="0" max="1" step=".1" value="'+player.settings.sfxVolume+'"></label>'
@@ -5948,23 +6006,34 @@ function simpleMusicLevel(){
  if(!player.settings.bgm)return "off";
  return Number(player.settings.bgmVolume??.35)<0.3?"low":"medium";
 }
+function simpleCommentaryLang(){
+ try{
+  const pid=(typeof activeCommentaryPack!=="undefined"&&activeCommentaryPack)||pickPackForSetting(player.settings.commentator);
+  const pack=MANIFEST[pid]||MANIFEST.extra_default;
+  return pack&&pack.lang==="hindi"?"hindi":"english";
+ }catch(x){return "english"}
+}
 function simpleSettingsScreen(){
  const snd=!!(player.settings.commentary||player.settings.sfx);
  const lvl=simpleMusicLevel();
  return simpleTopBar()+'<div class="screen simple-settings"><h1 id="settingsHeading" tabindex="-1">Settings</h1>'
  +'<label class="s-toggle"><input id="s_sound" type="checkbox" '+(snd?'checked':'')+'> Sound on (commentary and effects)</label>'
  +'<label class="s-toggle"><input id="s_newsound" type="checkbox" '+(player.settings.newSound!==false?'checked':'')+'> Naya sound (stereo ball sounds and background music)</label>'
- +'<label class="s-toggle">Background music <select id="s_bgmlevel" style="min-height:44px;font-size:16px">'
+ +'<label class="s-toggle">Background music (Off / Low / On) <select id="s_bgmlevel" style="min-height:44px;font-size:16px">'
  +'<option value="off"'+(lvl==="off"?' selected':'')+'>Off</option>'
  +'<option value="low"'+(lvl==="low"?' selected':'')+'>Low</option>'
- +'<option value="medium"'+(lvl==="medium"?' selected':'')+'>Medium</option>'
+ +'<option value="medium"'+(lvl==="medium"?' selected':'')+'>On</option>'
+ +'</select></label>'
+ +'<label class="s-toggle">Commentary language <select id="s_lang" style="min-height:44px;font-size:16px">'
+ +'<option value="english"'+(simpleCommentaryLang()==="english"?' selected':'')+'>English</option>'
+ +'<option value="hindi"'+(simpleCommentaryLang()==="hindi"?' selected':'')+'>Hindi</option>'
  +'</select></label>'
  +'<label class="s-toggle"><input id="s_tts" type="checkbox" '+(player.settings.tts?'checked':'')+'> Voice announcement (TTS) on</label>'
  +'<button id="saveSimpleSettings" style="width:100%;min-height:56px;font-size:18px">Save</button>'
  +'<p><button type="button" class="secondary" style="width:100%;min-height:52px" data-p="home">Home</button></p></div>';
 }
 function saveSimpleSettings(){
- const sndEl=document.getElementById("s_sound"),ttsEl=document.getElementById("s_tts"),nsEl=document.getElementById("s_newsound"),lvlEl=document.getElementById("s_bgmlevel");
+ const sndEl=document.getElementById("s_sound"),ttsEl=document.getElementById("s_tts"),nsEl=document.getElementById("s_newsound"),lvlEl=document.getElementById("s_bgmlevel"),langEl=document.getElementById("s_lang");
  const snd=!!(sndEl&&sndEl.checked);
  const tts=!!(ttsEl&&ttsEl.checked);
  const ns=nsEl?!!nsEl.checked:player.settings.newSound!==false;
@@ -5973,6 +6042,10 @@ function saveSimpleSettings(){
  player.settings.bgm=snd&&lvl!=="off";
  if(lvl==="low")player.settings.bgmVolume=0.2;
  else if(lvl==="medium")player.settings.bgmVolume=0.4;
+ if(langEl&&langEl.value&&String(langEl.value)!==simpleCommentaryLang()){
+  player.settings.commentator=String(langEl.value);
+  activeCommentaryPack=pickPackForSetting(player.settings.commentator);
+ }
  saveLocal();
  syncBgm();
  msg="Settings saved.";
@@ -6434,6 +6507,13 @@ function bind(){
  const refresh=document.getElementById("refreshTrades");if(refresh)refresh.onclick=refreshTrades;
  document.querySelectorAll("[data-accept]").forEach(b=>b.onclick=()=>{if(confirm("Accept this item request and pay the shown ₹ amount, if any?"))decideTrade(b.dataset.accept,true)});
  document.querySelectorAll("[data-decline]").forEach(b=>b.onclick=()=>{if(confirm("Decline this item request?"))decideTrade(b.dataset.decline,false)});
+ let bgmLevelAdv=document.getElementById("bgmlevelAdv");
+ if(bgmLevelAdv)bgmLevelAdv.onchange=()=>{
+  const lv=String(bgmLevelAdv.value||"medium"),cb=document.getElementById("bgm"),sl=document.getElementById("bgmvol");
+  if(lv==="off"){if(cb)cb.checked=false}
+  else{if(cb)cb.checked=true;const vol=lv==="low"?0.2:0.4;player.settings.bgmVolume=vol;if(sl)sl.value=String(vol)}
+  player.settings.bgm=cb?!!cb.checked:lv!=="off";syncBgm();
+ };
  let bgmVolumeControl=document.getElementById("bgmvol");
  if(bgmVolumeControl){
   bgmVolumeControl.oninput=()=>{player.settings.bgmVolume=Number(bgmVolumeControl.value);syncBgm()};
